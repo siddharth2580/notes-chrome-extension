@@ -14,16 +14,49 @@ export const CONTENT_JS = `(() => {
       statusRecording: 'Recording',
       statusRecordingSaved: (n) => \`Recording · \${n} saved\`,
       statusPausedVideo: 'Paused - Video Stopped',
+      statusPausedFrozen: 'Paused - Video Froze',
+      statusPausedSilent: 'Paused - No Speech',
+      statusPausedSkip: 'Break Mode (Paused)',
       statusPausedManual: 'Paused',
       statusForwarded: 'Skipped Forward',
       statusRewound: 'Rewound',
       statusProcessing: (n) => (n > 0 ? \`Processing Chunk #\${n}\` : 'Processing Chunk'),
       btnPause: 'Pause',
       btnResume: 'Resume',
+      btnSkipBreak: 'Skip Break',
+      btnSkipBreakActive: 'Skip Break On',
+      btnEvents: 'Events',
       btnStopSave: 'Stop & Save',
       btnCancel: 'Cancel',
       btnGeminiKey: 'Gemini Key',
       btnDismiss: 'Dismiss',
+      eventsTitle: 'Recording Events',
+      eventsRecordedHeading: 'Recorded ranges',
+      eventsGapsHeading: 'Gaps & events',
+      eventsEmpty: 'No events recorded yet.',
+      gapReasonPaused: 'video paused',
+      gapReasonFrozen: 'video froze',
+      gapReasonSilent: 'no speech / break',
+      gapReasonSkipped: 'break skipped',
+      gapReasonRewoundWait: 'already recorded part replayed',
+      eventPausedClosed: (from, to) =>
+        \`Paused \${from} - \${to} (video paused). Recording resumed from \${to}.\`,
+      eventFrozenClosed: (from, to) =>
+        \`Paused \${from} - \${to} (video froze). Recording resumed.\`,
+      eventSilentClosed: (from, to) =>
+        \`Paused \${from} - \${to} (no speech / break). Recording resumed.\`,
+      eventSkippedClosed: (from, to) =>
+        \`Break skipped \${from} - \${to}. Recording resumed from \${to}.\`,
+      skipBreakActiveMsg:
+        'Break mode active. Recording is paused. Press play on your video when you are done skipping ahead.',
+      skipBreakExpiredMsg:
+        'Break mode turned off after 10 minutes without playing. Recording stays paused.',
+      apiPendingMsg: (n) =>
+        \`Gemini API issue (limit or provider problem). Recording continues; \${n} chunk(s) waiting. They will be transcribed when the API works again.\`,
+      apiQuotaAuthMsg:
+        'Your API key limit is reached or the provider has a problem. Try again after the limit resets or the provider recovers.',
+      incompleteSavedMsg: (ts, n) =>
+        \`Transcript saved up to \${ts}. \${n} part(s) are waiting for the API. Open the Notes popup later to finish.\`,
       forwardedMsg: (ts) =>
         \`You skipped forward. Recorded up to [\${ts}]. Please set the video back to [\${ts}] to continue recording.\`,
       forwardedCountdown: (sec) => \`Auto-stopping in \${sec}s\`,
@@ -52,16 +85,49 @@ export const CONTENT_JS = `(() => {
       statusRecording: 'Recording',
       statusRecordingSaved: (n) => \`Recording · \${n} saved\`,
       statusPausedVideo: 'Paused - Video ruka hua hai',
+      statusPausedFrozen: 'Paused - Video freeze hua',
+      statusPausedSilent: 'Paused - Koi aawaz nahi',
+      statusPausedSkip: 'Break Mode (Paused)',
       statusPausedManual: 'Paused',
       statusForwarded: 'Aage Skip Hua',
       statusRewound: 'Peeche Kiya',
       statusProcessing: (n) => (n > 0 ? \`Chunk #\${n} process ho raha hai\` : 'Chunk process ho raha hai'),
       btnPause: 'Pause',
       btnResume: 'Resume',
+      btnSkipBreak: 'Skip Break',
+      btnSkipBreakActive: 'Skip Break On',
+      btnEvents: 'Events',
       btnStopSave: 'Stop aur Save',
       btnCancel: 'Cancel',
       btnGeminiKey: 'Gemini Key',
       btnDismiss: 'Band karein',
+      eventsTitle: 'Recording Events',
+      eventsRecordedHeading: 'Recorded ranges',
+      eventsGapsHeading: 'Gaps aur events',
+      eventsEmpty: 'Abhi koi event record nahi hua.',
+      gapReasonPaused: 'video pause hua',
+      gapReasonFrozen: 'video freeze hua',
+      gapReasonSilent: 'koi aawaz nahi / break',
+      gapReasonSkipped: 'break skip hua',
+      gapReasonRewoundWait: 'pehle record hua part dobara chala',
+      eventPausedClosed: (from, to) =>
+        \`Paused \${from} - \${to} (video pause hua). Recording \${to} se resume hui.\`,
+      eventFrozenClosed: (from, to) =>
+        \`Paused \${from} - \${to} (video freeze hua). Recording resume hui.\`,
+      eventSilentClosed: (from, to) =>
+        \`Paused \${from} - \${to} (koi aawaz nahi / break). Recording resume hui.\`,
+      eventSkippedClosed: (from, to) =>
+        \`Break skip hua \${from} - \${to}. Recording \${to} se resume hui.\`,
+      skipBreakActiveMsg:
+        'Break mode on hai. Recording paused hai. Skip karne ke baad jab video play karenge, recording resume ho jayegi.',
+      skipBreakExpiredMsg:
+        '10 minute tak video play na hone par break mode band ho gaya. Recording paused hi rahegi.',
+      apiPendingMsg: (n) =>
+        \`Gemini API issue (limit ya provider problem). Recording jaari hai; \${n} chunk(s) waiting hain. API theek hone par transcribe ho jayenge.\`,
+      apiQuotaAuthMsg:
+        'Aapki API key ki limit khatam ho gayi hai ya provider mein problem hai. Limit reset hone ya provider theek hone ke baad dobara try karein.',
+      incompleteSavedMsg: (ts, n) =>
+        \`Transcript \${ts} tak save hui hai. \${n} part(s) API ka intezaar kar rahe hain. Baad mein complete karne ke liye Notes popup kholein.\`,
       forwardedMsg: (ts) =>
         \`Aapne video aage skip kar diya hai. [\${ts}] tak record ho chuka hai. Recording jaari rakhne ke liye video ko wapas [\${ts}] par set karein.\`,
       forwardedCountdown: (sec) => \`\${sec}s mein auto-stop hoga\`,
@@ -86,6 +152,8 @@ export const CONTENT_JS = `(() => {
   const REWIND_TOLERANCE_SEC = 3;
   const REWIND_RESUME_TOLERANCE_SEC = 1;
   const FORWARD_AUTO_STOP_SEC = 60;
+  const EVENT_CARD_AUTO_HIDE_MS = 20000;
+  const SKIP_MODE_TIMEOUT_MS = 10 * 60 * 1000;
   const OVERLAY_GAP_PX = 12;
   const VIEWPORT_PAD_PX = 8;
 
@@ -105,6 +173,8 @@ export const CONTENT_JS = `(() => {
     bufferDebounceTimer: null,
     countdownInterval: null,
     forwardTimeoutInterval: null,
+    overlayAutoHideTimer: null,
+    skipModeTimeoutTimer: null,
     teardownTimer: null,
     lastSyncSentAt: 0,
 
@@ -119,7 +189,16 @@ export const CONTENT_JS = `(() => {
     forwardDeadlineAt: 0,
     forwardRemainingSec: 0,
     forwardTimeoutFired: false,
-    localMode: 'idle', // 'idle' | 'countdown' | 'waiting_for_play' | 'recording' | 'paused_video' | 'paused_manual' | 'forwarded' | 'rewound' | 'processing' | 'finished'
+    skipMode: false,
+    skipFromSec: 0,
+    pendingChunksCount: 0,
+    eventsOpen: false,
+    activeSegmentStart: null,
+    openGap: null, // { type: 'paused'|'frozen'|'silent'|'skipped'|'rewound-wait', from: number }
+    recordedRanges: [],
+    gaps: [],
+    recordingEvents: [],
+    localMode: 'idle', // 'idle' | 'countdown' | 'waiting_for_play' | 'recording' | 'paused_video' | 'paused_frozen' | 'paused_silent' | 'paused_skip' | 'paused_manual' | 'forwarded' | 'rewound' | 'processing' | 'finished'
 
     // Dragging & layout listeners
     dragging: false,
@@ -219,6 +298,185 @@ export const CONTENT_JS = `(() => {
         clearTimeout(this.bufferDebounceTimer);
         this.bufferDebounceTimer = null;
       }
+    },
+
+    clearOverlayAutoHide() {
+      if (this.overlayAutoHideTimer) {
+        clearTimeout(this.overlayAutoHideTimer);
+        this.overlayAutoHideTimer = null;
+      }
+    },
+
+    clearSkipModeTimer() {
+      if (this.skipModeTimeoutTimer) {
+        clearTimeout(this.skipModeTimeoutTimer);
+        this.skipModeTimeoutTimer = null;
+      }
+    },
+
+    getGapReasonText(type) {
+      const c = this.c();
+      if (type === 'paused') return c.gapReasonPaused;
+      if (type === 'frozen') return c.gapReasonFrozen;
+      if (type === 'silent') return c.gapReasonSilent;
+      if (type === 'skipped') return c.gapReasonSkipped;
+      if (type === 'rewound-wait') return c.gapReasonRewoundWait;
+      return type || '';
+    },
+
+    pushTimelineUpdate() {
+      this.sendMsg({
+        type: 'TIMELINE_UPDATE',
+        recordedRanges: this.recordedRanges,
+        gaps: this.gaps,
+        recordingEvents: this.recordingEvents
+      });
+      this.renderEventsPanel();
+    },
+
+    closeActiveRecordedSegment(endSec) {
+      if (this.activeSegmentStart === null) return;
+      const from = Math.max(0, this.activeSegmentStart);
+      const to = Math.max(from, Number(endSec) || 0);
+      this.activeSegmentStart = null;
+      if (to - from >= 0.5) {
+        const last = this.recordedRanges[this.recordedRanges.length - 1];
+        if (last && from <= last.to + 1.5) {
+          last.to = Math.max(last.to, to);
+        } else {
+          this.recordedRanges.push({ from: Math.floor(from), to: Math.floor(to) });
+        }
+      }
+    },
+
+    openRecordedSegment(startSec) {
+      this.activeSegmentStart = Math.max(0, Number(startSec) || 0);
+    },
+
+    startGap(type, fromSec) {
+      const safeFrom = Math.max(0, Number(fromSec) || 0);
+      this.closeActiveRecordedSegment(safeFrom);
+      this.openGap = { type, from: Math.floor(safeFrom) };
+    },
+
+    closeGap(toSec, showNotification = true) {
+      if (!this.openGap) return null;
+      const type = this.openGap.type;
+      const from = Math.max(0, Math.floor(Number(this.openGap.from) || 0));
+      const to = Math.max(from, Math.floor(Number(toSec) || 0));
+      const closed = { type, from, to, reason: this.getGapReasonText(type), closedAt: Date.now() };
+      this.openGap = null;
+
+      // Record each cycle as a separate entry (only record non-trivial gaps or freeze events)
+      if (to > from || type === 'frozen') {
+        this.gaps.push({ type, from, to });
+        this.recordingEvents.unshift({
+          id: \`ev-\${Date.now()}-\${Math.random().toString(36).slice(2, 6)}\`,
+          kind: 'gap',
+          type,
+          from,
+          to,
+          timestamp: Date.now()
+        });
+        this.pushTimelineUpdate();
+
+        if (showNotification && type !== 'rewound-wait') {
+          const c = this.c();
+          const fHMS = this.formatHMS(from);
+          const tHMS = this.formatHMS(to);
+          let msg = '';
+          if (type === 'paused') msg = c.eventPausedClosed(fHMS, tHMS);
+          else if (type === 'frozen') msg = c.eventFrozenClosed(fHMS, tHMS);
+          else if (type === 'silent') msg = c.eventSilentClosed(fHMS, tHMS);
+          else if (type === 'skipped') msg = c.eventSkippedClosed(fHMS, tHMS);
+          if (msg) {
+            this.showOverlay({
+              variant: 'info',
+              msg,
+              autoHideMs: EVENT_CARD_AUTO_HIDE_MS
+            });
+          }
+        }
+      }
+      return closed;
+    },
+
+    recordApiEvent(text) {
+      this.recordingEvents.unshift({
+        id: \`api-\${Date.now()}\`,
+        kind: 'api',
+        type: 'api',
+        from: Math.floor(this.recordedUntil || 0),
+        to: Math.floor(this.recordedUntil || 0),
+        text,
+        timestamp: Date.now()
+      });
+      this.renderEventsPanel();
+    },
+
+    getLiveRecordedRanges() {
+      const copy = this.recordedRanges.map((r) => ({ from: r.from, to: r.to }));
+      if (this.activeSegmentStart !== null && this.recordedUntil > this.activeSegmentStart) {
+        copy.push({ from: Math.floor(this.activeSegmentStart), to: Math.floor(this.recordedUntil) });
+      }
+      return copy;
+    },
+
+    enterSkipBreakMode() {
+      if (
+        this.localMode !== 'recording' &&
+        this.localMode !== 'paused_video' &&
+        this.localMode !== 'paused_frozen' &&
+        this.localMode !== 'paused_silent' &&
+        this.localMode !== 'paused_manual' &&
+        this.localMode !== 'forwarded'
+      ) {
+        return;
+      }
+      this.clearBufferDebounce();
+      this.clearForwardTimer();
+      this.clearSkipModeTimer();
+
+      const fromSec = this.recordedUntil;
+      if (this.openGap) {
+        // Convert current pause into a skipped gap from recordedUntil
+        this.openGap = { type: 'skipped', from: Math.floor(fromSec) };
+      } else {
+        this.startGap('skipped', fromSec);
+      }
+
+      this.skipMode = true;
+      this.skipFromSec = Math.floor(fromSec);
+      this.localMode = 'paused_skip';
+
+      this.sendMsg({
+        type: 'SKIP_BREAK',
+        recordedUntil: this.recordedUntil,
+        videoTime: this.getVideoCurrentTime()
+      });
+
+      this.skipModeTimeoutTimer = setTimeout(() => {
+        if (!this.skipMode) return;
+        this.skipMode = false;
+        this.clearSkipModeTimer();
+        if (this.localMode === 'paused_skip') {
+          this.localMode = 'paused_manual';
+          this.openGap = { type: 'paused', from: Math.floor(this.skipFromSec) };
+          this.showOverlay({
+            variant: 'warning',
+            msg: this.c().skipBreakExpiredMsg,
+            autoHideMs: EVENT_CARD_AUTO_HIDE_MS
+          });
+          this.renderAll();
+        }
+      }, SKIP_MODE_TIMEOUT_MS);
+
+      this.renderAll();
+      this.showOverlay({
+        variant: 'info',
+        title: this.c().statusPausedSkip,
+        msg: this.c().skipBreakActiveMsg
+      });
     },
 
     // -------------------- Video Listener Binding --------------------
@@ -347,15 +605,20 @@ export const CONTENT_JS = `(() => {
       if (v && (v.ended || (Number.isFinite(v.duration) && v.duration > 0 && v.currentTime >= v.duration - 0.5))) {
         return;
       }
+      if (self.skipMode) {
+        return;
+      }
       if (self.localMode === 'recording') {
         const current = self.getVideoCurrentTime(v);
         if (!self.isSeeking && current >= self.recordedUntil && current <= self.recordedUntil + FORWARD_TOLERANCE_SEC) {
           self.recordedUntil = current;
         }
+        self.startGap('paused', self.recordedUntil);
         self.localMode = 'paused_video';
         self.sendMsg({
           type: 'VIDEO_EVENT',
           event: 'paused',
+          gapType: 'paused',
           recordedUntil: self.recordedUntil,
           videoTime: current,
           reason: self.c().statusPausedVideo
@@ -366,7 +629,7 @@ export const CONTENT_JS = `(() => {
 
     onVideoWaiting: () => {
       const self = window.__NOTES_SMART_CONTROLLER__;
-      if (!self || self.localMode !== 'recording') return;
+      if (!self || self.localMode !== 'recording' || self.skipMode) return;
       self.clearBufferDebounce();
       self.bufferDebounceTimer = setTimeout(() => {
         const v = self.trackedVideo;
@@ -377,16 +640,19 @@ export const CONTENT_JS = `(() => {
           !v.seeking &&
           !self.isSeeking &&
           v.readyState < 3 &&
-          self.localMode === 'recording'
+          self.localMode === 'recording' &&
+          !self.skipMode
         ) {
           const current = self.getVideoCurrentTime(v);
-          self.localMode = 'paused_video';
+          self.startGap('frozen', current);
+          self.localMode = 'paused_frozen';
           self.sendMsg({
             type: 'VIDEO_EVENT',
             event: 'paused',
+            gapType: 'frozen',
             recordedUntil: self.recordedUntil,
             videoTime: current,
-            reason: self.c().statusPausedVideo
+            reason: self.c().statusPausedFrozen
           });
           self.renderAll();
         }
@@ -407,9 +673,42 @@ export const CONTENT_JS = `(() => {
         return;
       }
 
-      if (self.localMode === 'paused_video') {
+      if (self.skipMode || self.localMode === 'paused_skip') {
         const current = self.getVideoCurrentTime(v);
-        if (current > self.recordedUntil + FORWARD_TOLERANCE_SEC) {
+        self.clearSkipModeTimer();
+        self.skipMode = false;
+        self.openGap = { type: 'skipped', from: Math.floor(self.skipFromSec || self.recordedUntil) };
+        const newPos = Math.max(self.recordedUntil, current);
+        self.closeGap(newPos, true);
+        self.recordedUntil = newPos;
+        self.openRecordedSegment(newPos);
+        self.localMode = 'recording';
+        self.lastObservedVideoTime = newPos;
+        self.lastObservedWallAt = Date.now();
+        self.sendMsg({
+          type: 'VIDEO_EVENT',
+          event: 'resumed',
+          skipEnded: true,
+          recordedUntil: self.recordedUntil,
+          videoTime: newPos,
+          recordedRanges: self.recordedRanges,
+          gaps: self.gaps,
+          recordingEvents: self.recordingEvents
+        });
+        self.renderAll(true);
+        return;
+      }
+
+      if (
+        self.localMode === 'paused_video' ||
+        self.localMode === 'paused_frozen' ||
+        self.localMode === 'paused_silent'
+      ) {
+        const current = self.getVideoCurrentTime(v);
+        if (
+          self.localMode !== 'paused_silent' &&
+          current > self.recordedUntil + FORWARD_TOLERANCE_SEC
+        ) {
           self.enterForwardedMode(current);
           return;
         }
@@ -417,6 +716,11 @@ export const CONTENT_JS = `(() => {
           self.enterRewoundMode(current);
           return;
         }
+        const closed = self.closeGap(current, true);
+        if (self.localMode === 'paused_silent' && current > self.recordedUntil) {
+          self.recordedUntil = current;
+        }
+        self.openRecordedSegment(current);
         self.localMode = 'recording';
         self.lastObservedVideoTime = current;
         self.lastObservedWallAt = Date.now();
@@ -424,9 +728,13 @@ export const CONTENT_JS = `(() => {
           type: 'VIDEO_EVENT',
           event: 'resumed',
           recordedUntil: self.recordedUntil,
-          videoTime: current
+          videoTime: current,
+          closedGap: closed,
+          recordedRanges: self.recordedRanges,
+          gaps: self.gaps,
+          recordingEvents: self.recordingEvents
         });
-        self.renderAll();
+        self.renderAll(Boolean(closed));
         return;
       }
 
@@ -479,15 +787,24 @@ export const CONTENT_JS = `(() => {
       const v = this.trackedVideo;
       const isPlaying = this.isVideoActuallyPlaying(v);
 
+      // A3: While Skip Break mode is active, do NOT trigger 60s forward warning or rewind wait
+      if (this.skipMode || this.localMode === 'paused_skip') {
+        return;
+      }
+
       // Ignore tiny seeks under 3 seconds while already recording/paused normally
       if (
-        (this.localMode === 'recording' || this.localMode === 'paused_video' || this.localMode === 'paused_manual') &&
+        (this.localMode === 'recording' ||
+          this.localMode === 'paused_video' ||
+          this.localMode === 'paused_frozen' ||
+          this.localMode === 'paused_silent' ||
+          this.localMode === 'paused_manual') &&
         Math.abs(current - this.recordedUntil) <= FORWARD_TOLERANCE_SEC
       ) {
         return;
       }
 
-      // Skip ahead past recordedUntil (+3s tolerance)
+      // Skip ahead past recordedUntil (+3s tolerance) without Skip Break -> keep existing 60s warning
       if (current > this.recordedUntil + FORWARD_TOLERANCE_SEC) {
         if (this.localMode !== 'forwarded') {
           this.enterForwardedMode(current);
@@ -540,14 +857,19 @@ export const CONTENT_JS = `(() => {
         const reachedExact = current >= this.recordedUntil - REWIND_RESUME_TOLERANCE_SEC;
         const skippedToTarget = isSeekedEvent && current >= this.recordedUntil - REWIND_RESUME_TOLERANCE_SEC;
         if (reachedExact || skippedToTarget) {
+          this.closeGap(this.recordedUntil, false); // rewound-wait is display-only
           this.hideOverlay();
           if (isPlaying) {
+            this.openRecordedSegment(current);
             this.localMode = 'recording';
             this.sendMsg({
               type: 'VIDEO_EVENT',
               event: 'resumed',
               recordedUntil: this.recordedUntil,
-              videoTime: current
+              videoTime: current,
+              recordedRanges: this.recordedRanges,
+              gaps: this.gaps,
+              recordingEvents: this.recordingEvents
             });
           } else {
             this.localMode = 'paused_video';
@@ -626,10 +948,14 @@ export const CONTENT_JS = `(() => {
     enterRewoundMode(currentVideoTime) {
       this.clearBufferDebounce();
       this.clearForwardTimer();
+      this.closeActiveRecordedSegment(this.recordedUntil);
+      // A4: Rewind logged as 'rewound-wait' for display only
+      this.openGap = { type: 'rewound-wait', from: Math.floor(currentVideoTime) };
       this.localMode = 'rewound';
       this.sendMsg({
         type: 'VIDEO_EVENT',
         event: 'rewound',
+        gapType: 'rewound-wait',
         recordedUntil: this.recordedUntil,
         videoTime: currentVideoTime
       });
@@ -679,6 +1005,7 @@ export const CONTENT_JS = `(() => {
       this.lastObservedVideoTime = startPos;
       this.lastObservedWallAt = Date.now();
       this.isSeeking = false;
+      this.openRecordedSegment(startPos);
       this.localMode = 'recording';
       this.hideOverlay();
       this.sendMsg({
@@ -832,15 +1159,19 @@ export const CONTENT_JS = `(() => {
             left: 0;
             top: 0;
             width: max-content;
-            max-width: min(560px, calc(100vw - 16px));
-            background: rgba(11, 11, 11, 0.94);
+            max-width: min(520px, calc(100vw - 16px));
+            background: rgba(11, 11, 11, 0.96);
             border: 1px solid #333333;
-            border-radius: 16px;
-            padding: 24px 32px;
-            text-align: center;
+            border-radius: 14px;
+            padding: 18px 40px 18px 22px;
+            text-align: left;
             color: #ffffff;
             box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78);
-            pointer-events: none;
+            pointer-events: auto;
+          }
+          .card.centered {
+            text-align: center;
+            padding: 22px 36px;
           }
           .card.hidden { display: none; }
           .card.warning {
@@ -856,47 +1187,66 @@ export const CONTENT_JS = `(() => {
             border-left: 4px solid #ef4444;
             background: rgba(28, 16, 16, 0.96);
           }
-          .eyebrow {
+          .close-btn {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            width: 26px;
+            height: 26px;
+            border-radius: 6px;
+            border: none;
+            background: transparent;
+            color: #a1a1aa;
             font-size: 13px;
             font-weight: 600;
-            letter-spacing: 0.04em;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto;
+          }
+          .close-btn:hover { color: #ffffff; background: #262626; }
+          .eyebrow {
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.05em;
             text-transform: uppercase;
             color: #a1a1aa;
-            margin-bottom: 8px;
+            margin-bottom: 6px;
           }
           .big-num {
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-            font-size: 72px;
+            font-size: 64px;
             font-weight: 700;
             line-height: 1;
             color: #ffffff;
-            margin: 6px 0 8px;
+            margin: 4px 0 8px;
           }
           .title {
-            font-size: 22px;
+            font-size: 17px;
             font-weight: 700;
             line-height: 1.3;
             color: #ffffff;
-            margin-bottom: 10px;
+            margin-bottom: 6px;
           }
           .msg {
-            font-size: 15px;
+            font-size: 13px;
             font-weight: 500;
-            line-height: 1.55;
+            line-height: 1.5;
             color: #e4e4e7;
           }
           .highlight {
             display: inline-block;
-            margin-top: 14px;
+            margin-top: 10px;
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
             font-variant-numeric: tabular-nums;
-            font-size: 16px;
+            font-size: 14px;
             font-weight: 700;
             color: #ffffff;
             background: #1f1f1f;
             border: 1px solid #404040;
             border-radius: 8px;
-            padding: 8px 16px;
+            padding: 6px 12px;
           }
           .highlight.warn {
             color: #fbbf24;
@@ -906,6 +1256,7 @@ export const CONTENT_JS = `(() => {
           .hidden { display: none; }
         </style>
         <div id="overlayCard" class="card hidden" role="status" aria-live="polite">
+          <button id="overlayClose" class="close-btn" type="button" aria-label="Close message">✕</button>
           <div id="overlayEyebrow" class="eyebrow hidden"></div>
           <div id="overlayBigNum" class="big-num hidden"></div>
           <div id="overlayTitle" class="title hidden"></div>
@@ -919,18 +1270,34 @@ export const CONTENT_JS = `(() => {
       this.overlayShadow = shadow;
       this.overlayEls = {
         card: shadow.getElementById('overlayCard'),
+        close: shadow.getElementById('overlayClose'),
         eyebrow: shadow.getElementById('overlayEyebrow'),
         bigNum: shadow.getElementById('overlayBigNum'),
         title: shadow.getElementById('overlayTitle'),
         msg: shadow.getElementById('overlayMsg'),
         highlight: shadow.getElementById('overlayHighlight')
       };
+
+      this.overlayEls.close.addEventListener('click', () => {
+        this.hideOverlay();
+      });
     },
 
-    showOverlay({ variant = 'info', eyebrow = '', bigNum = '', title = '', msg = '', highlight = '', highlightWarn = false }) {
+    showOverlay({
+      variant = 'info',
+      eyebrow = '',
+      bigNum = '',
+      title = '',
+      msg = '',
+      highlight = '',
+      highlightWarn = false,
+      autoHideMs = 0
+    }) {
       this.ensureOverlay();
+      this.clearOverlayAutoHide();
       const o = this.overlayEls;
-      o.card.className = \`card \${variant}\`;
+      const isCentered = Boolean(bigNum);
+      o.card.className = \`card \${variant}\${isCentered ? ' centered' : ''}\`;
 
       o.eyebrow.textContent = eyebrow;
       o.eyebrow.classList.toggle('hidden', !eyebrow);
@@ -948,10 +1315,17 @@ export const CONTENT_JS = `(() => {
       o.highlight.className = highlightWarn ? 'highlight warn' : 'highlight';
       o.highlight.classList.toggle('hidden', !highlight);
 
+      if (autoHideMs > 0) {
+        this.overlayAutoHideTimer = setTimeout(() => {
+          this.hideOverlay();
+        }, autoHideMs);
+      }
+
       this.positionOverlayCard();
     },
 
     hideOverlay() {
+      this.clearOverlayAutoHide();
       if (this.overlayEls.card) {
         this.overlayEls.card.className = 'card hidden';
       }
@@ -1134,8 +1508,73 @@ export const CONTENT_JS = `(() => {
             background: #e4e4e7;
             color: #0b0b0b;
           }
+          .ctrl-btn.active {
+            border-color: #f59e0b;
+            background: #1c1406;
+            color: #fbbf24;
+          }
+          .events-panel {
+            width: 380px;
+            max-width: calc(100vw - 16px);
+            max-height: 280px;
+            overflow-y: auto;
+            background: #111111;
+            border: 1px solid #2e2e2e;
+            border-radius: 12px;
+            padding: 12px 14px;
+            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.72);
+            color: #e4e4e7;
+            font-size: 12px;
+            line-height: 1.45;
+          }
+          .events-panel.hidden { display: none; }
+          .events-section {
+            margin-top: 8px;
+          }
+          .events-sub {
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: #71717a;
+            margin-bottom: 4px;
+          }
+          .event-item {
+            border-top: 1px solid #222222;
+            padding: 6px 0;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 11px;
+            color: #d4d4d8;
+            word-break: break-word;
+          }
+          .event-item:first-child { border-top: none; }
+          .event-reason {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            color: #a1a1aa;
+            font-size: 11px;
+          }
+          .event-empty {
+            color: #71717a;
+            font-size: 11px;
+            padding: 4px 0;
+          }
         </style>
         <div class="shell">
+          <div id="eventsPanel" class="events-panel hidden">
+            <div class="pop-title">
+              <span id="eventsTitle">Recording Events</span>
+              <button id="eventsClose" class="pop-close" type="button" aria-label="Close events">✕</button>
+            </div>
+            <div class="events-section">
+              <div id="eventsRecordedHeading" class="events-sub">Recorded ranges</div>
+              <div id="eventsRecordedList"></div>
+            </div>
+            <div class="events-section">
+              <div id="eventsGapsHeading" class="events-sub">Gaps & events</div>
+              <div id="eventsGapsList"></div>
+            </div>
+          </div>
+
           <div id="apiPopover" class="api-popover hidden">
             <div class="pop-title">
               <span id="popTitle">Update Google Gemini API Key</span>
@@ -1158,6 +1597,8 @@ export const CONTENT_JS = `(() => {
             <span id="statusBadge" class="status-badge recording">Recording</span>
             <span class="divider"></span>
             <button id="pauseResumeBtn" class="ctrl-btn" type="button">Pause</button>
+            <button id="skipBreakBtn" class="ctrl-btn" type="button">Skip Break</button>
+            <button id="eventsBtn" class="ctrl-btn" type="button">Events</button>
             <button id="stopBtn" class="ctrl-btn primary" type="button">Stop & Save</button>
             <button id="apiKeyBtn" class="ctrl-btn" type="button">Gemini Key</button>
           </div>
@@ -1169,6 +1610,13 @@ export const CONTENT_JS = `(() => {
       this.shadow = shadow;
       this.els = {
         bar: shadow.getElementById('bar'),
+        eventsPanel: shadow.getElementById('eventsPanel'),
+        eventsTitle: shadow.getElementById('eventsTitle'),
+        eventsClose: shadow.getElementById('eventsClose'),
+        eventsRecordedHeading: shadow.getElementById('eventsRecordedHeading'),
+        eventsRecordedList: shadow.getElementById('eventsRecordedList'),
+        eventsGapsHeading: shadow.getElementById('eventsGapsHeading'),
+        eventsGapsList: shadow.getElementById('eventsGapsList'),
         apiPopover: shadow.getElementById('apiPopover'),
         popTitle: shadow.getElementById('popTitle'),
         popLabel: shadow.getElementById('popLabel'),
@@ -1180,28 +1628,75 @@ export const CONTENT_JS = `(() => {
         timer: shadow.getElementById('timer'),
         statusBadge: shadow.getElementById('statusBadge'),
         pauseResumeBtn: shadow.getElementById('pauseResumeBtn'),
+        skipBreakBtn: shadow.getElementById('skipBreakBtn'),
+        eventsBtn: shadow.getElementById('eventsBtn'),
         stopBtn: shadow.getElementById('stopBtn'),
         apiKeyBtn: shadow.getElementById('apiKeyBtn')
       };
 
+      this.els.eventsBtn.addEventListener('click', () => {
+        this.eventsOpen = !this.eventsOpen;
+        if (this.eventsOpen) {
+          this.els.apiPopover.classList.add('hidden');
+          this.renderEventsPanel();
+        }
+        this.els.eventsPanel.classList.toggle('hidden', !this.eventsOpen);
+        this.els.eventsBtn.classList.toggle('active', this.eventsOpen);
+        this.positionOverlayCard();
+      });
+
+      this.els.eventsClose.addEventListener('click', () => {
+        this.eventsOpen = false;
+        this.els.eventsPanel.classList.add('hidden');
+        this.els.eventsBtn.classList.remove('active');
+        this.positionOverlayCard();
+      });
+
+      this.els.skipBreakBtn.addEventListener('click', () => {
+        this.enterSkipBreakMode();
+      });
+
       this.els.pauseResumeBtn.addEventListener('click', () => {
         if (this.localMode === 'recording') {
+          this.startGap('paused', this.recordedUntil);
           this.localMode = 'paused_manual';
           this.sendMsg({
             type: 'PAUSE_RECORDING',
+            gapType: 'paused',
             recordedUntil: this.recordedUntil,
             videoTime: this.getVideoCurrentTime()
           });
           this.renderAll();
-        } else if (this.localMode === 'paused_manual' || this.localMode === 'paused_video') {
+        } else if (
+          this.localMode === 'paused_manual' ||
+          this.localMode === 'paused_video' ||
+          this.localMode === 'paused_frozen' ||
+          this.localMode === 'paused_silent' ||
+          this.localMode === 'paused_skip'
+        ) {
+          const current = this.getVideoCurrentTime();
+          if (this.skipMode) {
+            this.clearSkipModeTimer();
+            this.skipMode = false;
+            this.openGap = { type: 'skipped', from: Math.floor(this.skipFromSec || this.recordedUntil) };
+            const nextPos = Math.max(this.recordedUntil, current);
+            this.closeGap(nextPos, true);
+            this.recordedUntil = nextPos;
+          } else {
+            this.closeGap(current, true);
+          }
+          this.openRecordedSegment(this.getVideoCurrentTime());
           this.localMode = 'recording';
           this.lastObservedWallAt = Date.now();
           this.sendMsg({
             type: 'RESUME_RECORDING',
             recordedUntil: this.recordedUntil,
-            videoTime: this.getVideoCurrentTime()
+            videoTime: this.getVideoCurrentTime(),
+            recordedRanges: this.recordedRanges,
+            gaps: this.gaps,
+            recordingEvents: this.recordingEvents
           });
-          this.renderAll();
+          this.renderAll(true);
         }
       });
 
@@ -1209,6 +1704,12 @@ export const CONTENT_JS = `(() => {
         this.clearCountdownTimer();
         this.clearForwardTimer();
         this.clearBufferDebounce();
+        this.clearSkipModeTimer();
+        this.skipMode = false;
+        this.closeActiveRecordedSegment(this.recordedUntil);
+        if (this.openGap) {
+          this.closeGap(this.getVideoCurrentTime(), false);
+        }
         this.hideOverlay();
         this.els.stopBtn.disabled = true;
 
@@ -1226,7 +1727,10 @@ export const CONTENT_JS = `(() => {
         this.sendMsg({
           type: 'STOP_RECORDING',
           recordedUntil: this.recordedUntil,
-          videoTime: this.getVideoCurrentTime()
+          videoTime: this.getVideoCurrentTime(),
+          recordedRanges: this.recordedRanges,
+          gaps: this.gaps,
+          recordingEvents: this.recordingEvents
         });
         this.renderAll();
       });
@@ -1239,6 +1743,9 @@ export const CONTENT_JS = `(() => {
       this.els.apiKeyBtn.addEventListener('click', () => {
         const isHidden = this.els.apiPopover.classList.contains('hidden');
         if (isHidden) {
+          this.eventsOpen = false;
+          this.els.eventsPanel.classList.add('hidden');
+          this.els.eventsBtn.classList.remove('active');
           this.els.popKey.value = '';
           this.els.apiPopover.classList.remove('hidden');
           this.positionOverlayCard();
@@ -1319,7 +1826,59 @@ export const CONTENT_JS = `(() => {
       }
     },
 
-    renderAll() {
+    renderEventsPanel() {
+      if (!this.els.eventsRecordedList || !this.els.eventsGapsList) return;
+      const c = this.c();
+      this.els.eventsTitle.textContent = c.eventsTitle;
+      this.els.eventsRecordedHeading.textContent = c.eventsRecordedHeading;
+      this.els.eventsGapsHeading.textContent = c.eventsGapsHeading;
+
+      const recList = this.els.eventsRecordedList;
+      recList.textContent = '';
+      const ranges = this.getLiveRecordedRanges();
+      if (!ranges.length) {
+        const empty = document.createElement('div');
+        empty.className = 'event-empty';
+        empty.textContent = c.eventsEmpty;
+        recList.appendChild(empty);
+      } else {
+        for (const r of [...ranges].reverse()) {
+          const item = document.createElement('div');
+          item.className = 'event-item';
+          item.textContent = \`\${this.formatHMS(r.from)} - \${this.formatHMS(r.to)}\`;
+          recList.appendChild(item);
+        }
+      }
+
+      const gapsList = this.els.eventsGapsList;
+      gapsList.textContent = '';
+      const evs = this.recordingEvents;
+      if (!evs.length) {
+        const empty = document.createElement('div');
+        empty.className = 'event-empty';
+        empty.textContent = c.eventsEmpty;
+        gapsList.appendChild(empty);
+      } else {
+        for (const ev of evs) {
+          const item = document.createElement('div');
+          item.className = 'event-item';
+          if (ev.kind === 'api') {
+            item.textContent = ev.text || '';
+          } else {
+            const rangeText = document.createElement('div');
+            rangeText.textContent = \`\${this.formatHMS(ev.from)} - \${this.formatHMS(ev.to)}\`;
+            const reasonText = document.createElement('div');
+            reasonText.className = 'event-reason';
+            reasonText.textContent = this.getGapReasonText(ev.type);
+            item.appendChild(rangeText);
+            item.appendChild(reasonText);
+          }
+          gapsList.appendChild(item);
+        }
+      }
+    },
+
+    renderAll(preserveOverlay = false) {
       this.ensureWidget();
       const c = this.c();
       const badge = this.els.statusBadge;
@@ -1331,10 +1890,24 @@ export const CONTENT_JS = `(() => {
       this.els.popCancel.textContent = c.keyPopCancel;
       this.els.popSave.textContent = c.keyPopSave;
       this.els.apiKeyBtn.textContent = c.btnGeminiKey;
+      this.els.skipBreakBtn.textContent = this.skipMode ? c.btnSkipBreakActive : c.btnSkipBreak;
+      this.els.skipBreakBtn.classList.toggle('active', Boolean(this.skipMode));
+      this.els.eventsBtn.textContent =
+        this.recordingEvents.length > 0
+          ? \`\${c.btnEvents} (\${this.recordingEvents.length})\`
+          : c.btnEvents;
       this.els.timer.textContent = this.formatHMS(this.recordedUntil);
       this.els.timer.title = \`\${c.recordedUpToPrefix} \${this.formatHMS(this.recordedUntil)}\`;
+      this.renderEventsPanel();
 
       badge.className = 'status-badge';
+      const disableSkip =
+        this.localMode === 'countdown' ||
+        this.localMode === 'waiting_for_play' ||
+        this.localMode === 'processing' ||
+        this.localMode === 'finished' ||
+        this.localMode === 'rewound';
+      this.els.skipBreakBtn.disabled = disableSkip;
 
       if (this.localMode === 'countdown') {
         badge.classList.add('paused');
@@ -1409,6 +1982,55 @@ export const CONTENT_JS = `(() => {
         return;
       }
 
+      if (this.localMode === 'paused_skip') {
+        badge.classList.add('paused');
+        badge.textContent = c.statusPausedSkip;
+        this.els.pauseResumeBtn.textContent = c.btnResume;
+        this.els.pauseResumeBtn.disabled = false;
+        this.els.stopBtn.textContent = c.btnStopSave;
+        this.els.stopBtn.disabled = false;
+        if (!preserveOverlay) {
+          this.showOverlay({
+            variant: 'info',
+            title: c.statusPausedSkip,
+            msg: c.skipBreakActiveMsg
+          });
+        }
+        return;
+      }
+
+      if (this.localMode === 'paused_frozen') {
+        badge.classList.add('paused');
+        badge.textContent = c.statusPausedFrozen;
+        this.els.pauseResumeBtn.textContent = c.btnResume;
+        this.els.pauseResumeBtn.disabled = false;
+        this.els.stopBtn.textContent = c.btnStopSave;
+        this.els.stopBtn.disabled = false;
+        if (!preserveOverlay) {
+          this.showOverlay({
+            variant: 'warning',
+            title: c.statusPausedFrozen
+          });
+        }
+        return;
+      }
+
+      if (this.localMode === 'paused_silent') {
+        badge.classList.add('paused');
+        badge.textContent = c.statusPausedSilent;
+        this.els.pauseResumeBtn.textContent = c.btnResume;
+        this.els.pauseResumeBtn.disabled = false;
+        this.els.stopBtn.textContent = c.btnStopSave;
+        this.els.stopBtn.disabled = false;
+        if (!preserveOverlay) {
+          this.showOverlay({
+            variant: 'warning',
+            title: c.statusPausedSilent
+          });
+        }
+        return;
+      }
+
       if (this.localMode === 'paused_video') {
         badge.classList.add('paused');
         badge.textContent = c.statusPausedVideo;
@@ -1416,10 +2038,12 @@ export const CONTENT_JS = `(() => {
         this.els.pauseResumeBtn.disabled = false;
         this.els.stopBtn.textContent = c.btnStopSave;
         this.els.stopBtn.disabled = false;
-        this.showOverlay({
-          variant: 'warning',
-          title: c.statusPausedVideo
-        });
+        if (!preserveOverlay) {
+          this.showOverlay({
+            variant: 'warning',
+            title: c.statusPausedVideo
+          });
+        }
         return;
       }
 
@@ -1430,7 +2054,9 @@ export const CONTENT_JS = `(() => {
         this.els.pauseResumeBtn.disabled = false;
         this.els.stopBtn.textContent = c.btnStopSave;
         this.els.stopBtn.disabled = false;
-        this.hideOverlay();
+        if (!preserveOverlay) {
+          this.hideOverlay();
+        }
         return;
       }
 
@@ -1442,7 +2068,9 @@ export const CONTENT_JS = `(() => {
       this.els.pauseResumeBtn.disabled = false;
       this.els.stopBtn.textContent = c.btnStopSave;
       this.els.stopBtn.disabled = false;
-      this.hideOverlay();
+      if (!preserveOverlay && this.pendingChunksCount === 0) {
+        this.hideOverlay();
+      }
     },
 
     applyExternalState(nextState) {
@@ -1454,15 +2082,25 @@ export const CONTENT_JS = `(() => {
       if (typeof nextState.recordedUntil === 'number' && nextState.recordedUntil > this.recordedUntil) {
         this.recordedUntil = nextState.recordedUntil;
       }
+      if (typeof nextState.pendingChunksCount === 'number') {
+        this.pendingChunksCount = nextState.pendingChunksCount;
+      }
 
       if (nextState.status === 'processing') {
         this.clearCountdownTimer();
         this.clearForwardTimer();
         this.localMode = 'processing';
       } else if (nextState.isRecording && nextState.isPaused) {
-        if (nextState.pauseSource === 'manual') {
+        if (nextState.pauseSource === 'skipped' || this.skipMode) {
+          this.clearForwardTimer();
+          this.localMode = 'paused_skip';
+        } else if (nextState.pauseSource === 'manual') {
           this.clearForwardTimer();
           this.localMode = 'paused_manual';
+        } else if (nextState.pauseSource === 'frozen') {
+          this.localMode = 'paused_frozen';
+        } else if (nextState.pauseSource === 'silent') {
+          this.localMode = 'paused_silent';
         } else if (nextState.pauseSource === 'video' && this.localMode !== 'forwarded' && this.localMode !== 'rewound') {
           this.localMode = 'paused_video';
         } else if (nextState.pauseSource === 'forwarded' && this.localMode !== 'forwarded') {
@@ -1471,12 +2109,12 @@ export const CONTENT_JS = `(() => {
           this.enterRewoundMode(this.getVideoCurrentTime());
         }
       } else if (nextState.isRecording && !nextState.isPaused) {
-        if (this.localMode !== 'forwarded' && this.localMode !== 'rewound') {
+        if (this.localMode !== 'forwarded' && this.localMode !== 'rewound' && !this.skipMode) {
           this.localMode = 'recording';
         }
       }
 
-      this.renderAll();
+      this.renderAll(true);
     },
 
     startLoops() {
@@ -1537,6 +2175,8 @@ export const CONTENT_JS = `(() => {
       this.clearCountdownTimer();
       this.clearForwardTimer();
       this.clearBufferDebounce();
+      this.clearOverlayAutoHide();
+      this.clearSkipModeTimer();
       this.unbindVideo();
 
       const removeEls = () => {
@@ -1554,6 +2194,10 @@ export const CONTENT_JS = `(() => {
         this.overlayShadow = null;
         this.overlayEls = {};
         this.hasCustomPosition = false;
+        this.skipMode = false;
+        this.eventsOpen = false;
+        this.openGap = null;
+        this.activeSegmentStart = null;
         this.localMode = 'idle';
       };
 
@@ -1569,6 +2213,8 @@ export const CONTENT_JS = `(() => {
       this.clearCountdownTimer();
       this.clearForwardTimer();
       this.clearBufferDebounce();
+      this.clearOverlayAutoHide();
+      this.clearSkipModeTimer();
 
       this.state = state;
       this.lang = state && state.uiLanguage === 'hi' ? 'hi' : 'en';
@@ -1576,6 +2222,16 @@ export const CONTENT_JS = `(() => {
         state && typeof state.recordedUntil === 'number' ? state.recordedUntil : 0;
       this.isSeeking = false;
       this.forwardTimeoutFired = false;
+      this.skipMode = false;
+      this.pendingChunksCount = (state && state.pendingChunksCount) || 0;
+      this.eventsOpen = false;
+      this.activeSegmentStart = null;
+      this.openGap = null;
+      this.recordedRanges =
+        state && Array.isArray(state.recordedRanges) ? [...state.recordedRanges] : [];
+      this.gaps = state && Array.isArray(state.gaps) ? [...state.gaps] : [];
+      this.recordingEvents =
+        state && Array.isArray(state.recordingEvents) ? [...state.recordingEvents] : [];
       this.lastObservedWallAt = Date.now();
 
       this.ensureWidget();
@@ -1626,31 +2282,88 @@ export const CONTENT_JS = `(() => {
       return false;
     }
 
+    if (message.type === 'SILENCE_EVENT') {
+      if (message.event === 'silent_start' && controller.localMode === 'recording' && !controller.skipMode) {
+        const startSec =
+          typeof message.silenceStartVideoTime === 'number'
+            ? message.silenceStartVideoTime
+            : controller.recordedUntil;
+        controller.startGap('silent', startSec);
+        controller.localMode = 'paused_silent';
+        controller.renderAll();
+      } else if (message.event === 'silent_end' && controller.localMode === 'paused_silent') {
+        const current =
+          typeof message.videoTime === 'number'
+            ? message.videoTime
+            : controller.getVideoCurrentTime();
+        controller.closeGap(current, true);
+        if (current > controller.recordedUntil) {
+          controller.recordedUntil = current;
+        }
+        controller.openRecordedSegment(current);
+        controller.localMode = 'recording';
+        controller.lastObservedWallAt = Date.now();
+        controller.renderAll(true);
+      }
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    if (message.type === 'PENDING_CHUNKS_UPDATED') {
+      const count = Array.isArray(message.pendingChunks)
+        ? message.pendingChunks.length
+        : Number(message.pendingCount) || 0;
+      controller.pendingChunksCount = count;
+      if (count > 0) {
+        const c = controller.c();
+        const isQuotaOrAuth =
+          message.errorKind === 'quota' ||
+          message.errorKind === 'auth' ||
+          message.errorKind === 'provider';
+        const msg = isQuotaOrAuth ? \`\${c.apiPendingMsg(count)} \${c.apiQuotaAuthMsg}\` : c.apiPendingMsg(count);
+        controller.recordApiEvent(c.apiPendingMsg(count));
+        controller.showOverlay({
+          variant: 'warning',
+          msg
+        });
+      }
+      controller.renderAll(true);
+      sendResponse({ ok: true });
+      return false;
+    }
+
     if (message.type === 'RECORDING_FINISHED') {
       controller.clearCountdownTimer();
       controller.clearForwardTimer();
       controller.clearBufferDebounce();
+      controller.clearSkipModeTimer();
+      controller.skipMode = false;
       if (message.uiLanguage === 'hi' || message.uiLanguage === 'en') {
         controller.lang = message.uiLanguage;
       }
       const c = controller.c();
       const savedSec =
-        typeof message.savedUpToSec === 'number' && message.savedUpToSec > 0
-          ? message.savedUpToSec
-          : controller.recordedUntil;
+        typeof message.lastRecordedTime === 'number' && message.lastRecordedTime > 0
+          ? message.lastRecordedTime
+          : typeof message.savedUpToSec === 'number' && message.savedUpToSec > 0
+            ? message.savedUpToSec
+            : controller.recordedUntil;
+      const pendingCount = Number(message.pendingCount) || 0;
       let finishMsg = c.manualFinished;
-      if (message.stopReason === 'video_ended') {
+      if (message.sessionStatus === 'incomplete' && pendingCount > 0) {
+        finishMsg = c.incompleteSavedMsg(controller.formatHMS(savedSec), pendingCount);
+      } else if (message.stopReason === 'video_ended') {
         finishMsg = c.videoCompletedSaved;
       } else if (message.stopReason === 'forwarded_timeout') {
         finishMsg = c.forwardedTimeoutSaved(controller.formatHMS(savedSec));
       }
       controller.localMode = 'finished';
-      controller.renderAll();
+      controller.renderAll(true);
       controller.showOverlay({
-        variant: 'info',
+        variant: message.sessionStatus === 'incomplete' ? 'warning' : 'info',
         title: finishMsg
       });
-      controller.teardown(5000);
+      controller.teardown(message.sessionStatus === 'incomplete' ? 8000 : 5000);
       sendResponse({ ok: true });
       return false;
     }
@@ -1658,6 +2371,7 @@ export const CONTENT_JS = `(() => {
     if (message.type === 'RECORDING_ERROR_ALERT') {
       controller.clearCountdownTimer();
       controller.clearForwardTimer();
+      controller.clearSkipModeTimer();
       controller.showOverlay({
         variant: 'error',
         msg: message.error || 'Note generation error.'

@@ -21,6 +21,8 @@ import {
   formatSecondsClock,
   formatTranscriptPlainText,
   parseTranscriptBlocks,
+  stripNotRecordedMarkers,
+  type RecordingGap,
   type SavedTranscriptRecord,
 } from '../lib/transcriptDb';
 
@@ -55,6 +57,24 @@ function highlightText(text: string, query: string) {
   );
 }
 
+function formatHMS(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+function getRecordStatus(rec: SavedTranscriptRecord): 'complete' | 'incomplete' {
+  if (
+    rec.status === 'incomplete' ||
+    (Array.isArray(rec.pendingChunks) && rec.pendingChunks.length > 0)
+  ) {
+    return 'incomplete';
+  }
+  return 'complete';
+}
+
 export function SavedTranscripts({
   copy,
   records,
@@ -70,6 +90,8 @@ export function SavedTranscripts({
   const [copiedAndOpening, setCopiedAndOpening] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [mobileReaderOpen, setMobileReaderOpen] = useState(syncedNotice);
+  const [includeNotRecorded, setIncludeNotRecorded] = useState(true);
+  const [infoPanelOpen, setInfoPanelOpen] = useState(true);
 
   useEffect(() => {
     if (syncedNotice) {
@@ -109,6 +131,15 @@ export function SavedTranscripts({
     return records.find((r) => r.id === selectedId) || records[0];
   }, [records, selectedId]);
 
+  const activeStatus = useMemo(
+    () => (activeRecord ? getRecordStatus(activeRecord) : 'complete'),
+    [activeRecord],
+  );
+
+  useEffect(() => {
+    setInfoPanelOpen(true);
+  }, [activeRecord?.id]);
+
   const blocks = useMemo(
     () => parseTranscriptBlocks(activeRecord?.transcript || ''),
     [activeRecord?.transcript],
@@ -130,10 +161,18 @@ export function SavedTranscripts({
     [activeRecord],
   );
 
+  function getCopyText(): string {
+    if (!activeRecord?.transcript) return '';
+    return includeNotRecorded
+      ? activeRecord.transcript.trim()
+      : stripNotRecordedMarkers(activeRecord.transcript);
+  }
+
   async function handleCopyFullTranscript() {
-    if (!activeRecord?.transcript) return;
+    const text = getCopyText();
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(activeRecord.transcript.trim());
+      await navigator.clipboard.writeText(text);
       setCopiedFull(true);
       window.setTimeout(() => setCopiedFull(false), 2200);
     } catch {
@@ -142,9 +181,10 @@ export function SavedTranscripts({
   }
 
   async function handleCopyAndOpenHinglishTube() {
-    if (!activeRecord?.transcript) return;
+    const text = getCopyText();
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(activeRecord.transcript.trim());
+      await navigator.clipboard.writeText(text);
       setCopiedAndOpening(true);
       window.setTimeout(() => {
         setCopiedAndOpening(false);
@@ -163,7 +203,7 @@ export function SavedTranscripts({
 
   function handleDownloadTxt() {
     if (!activeRecord) return;
-    const content = formatTranscriptPlainText(activeRecord);
+    const content = formatTranscriptPlainText(activeRecord, includeNotRecorded);
     const slug =
       (activeRecord.title || 'lecture-transcript')
         .toLowerCase()
@@ -307,10 +347,23 @@ export function SavedTranscripts({
                         </div>
                       </button>
 
-                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-medium tracking-wide text-[#71717a] uppercase">
-                          {rec.language === 'english' ? 'English' : 'Hinglish'}
-                        </span>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center rounded-[5px] border px-2 py-0.5 text-[11px] font-medium ${
+                              getRecordStatus(rec) === 'incomplete'
+                                ? 'border-[#5a4119] bg-[#1b150c] text-[#fde68a]'
+                                : 'border-[#2e2e2e] bg-[#0b0b0b] text-[#d4d4d8]'
+                            }`}
+                          >
+                            {getRecordStatus(rec) === 'incomplete'
+                              ? copy.statusIncomplete
+                              : copy.statusComplete}
+                          </span>
+                          <span className="inline-flex items-center rounded-[5px] border border-[#262626] bg-[#0b0b0b] px-2 py-0.5 text-[11px] font-medium text-[#a1a1aa]">
+                            {rec.language === 'english' ? 'English' : 'Hinglish'}
+                          </span>
+                        </div>
 
                         {confirmDeleteId === rec.id ? (
                           <div className="flex items-center gap-1">
@@ -397,12 +450,25 @@ export function SavedTranscripts({
                         {wordCount.toLocaleString()} {copy.wordsLabel}
                       </span>
                       <span>·</span>
-                      <span>
+                      <span
+                        className={`inline-flex items-center rounded-[5px] border px-2 py-0.5 text-[11px] font-medium ${
+                          activeStatus === 'incomplete'
+                            ? 'border-[#5a4119] bg-[#1b150c] text-[#fde68a]'
+                            : 'border-[#2e2e2e] bg-[#0b0b0b] text-[#d4d4d8]'
+                        }`}
+                      >
+                        {activeStatus === 'incomplete'
+                          ? copy.statusIncomplete
+                          : copy.statusComplete}
+                      </span>
+                      <span className="inline-flex items-center rounded-[5px] border border-[#262626] bg-[#0b0b0b] px-2 py-0.5 text-[11px] font-medium text-[#a1a1aa]">
                         {activeRecord.language === 'english' ? 'English' : 'Hinglish'}
                       </span>
                     </div>
                     <p className="mt-2.5 text-sm leading-relaxed text-[#71717a]">
-                      {copy.readyForHinglishTube}
+                      {activeStatus === 'incomplete'
+                        ? copy.incompleteCopyHint
+                        : copy.readyForHinglishTube}
                     </p>
                   </div>
 
@@ -450,8 +516,8 @@ export function SavedTranscripts({
                   </div>
                 </div>
 
-                {/* Search Transcript Input (full width, no overlap) */}
-                <div className="mt-5 w-full">
+                {/* Search Transcript Input + Include not-recorded toggle */}
+                <div className="mt-5 w-full space-y-3">
                   <div className="relative w-full">
                     <Search
                       className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#71717a]"
@@ -466,48 +532,185 @@ export function SavedTranscripts({
                       className="min-h-[44px] w-full rounded-[8px] border border-[#262626] bg-[#0b0b0b] py-2.5 pr-4 pl-10 text-[16px] text-white placeholder:text-[#71717a] transition-colors focus:border-[#52525b] focus:outline-none sm:text-sm"
                     />
                   </div>
-                  {searchQuery && (
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-xs text-[#a1a1aa] tabular-nums">
-                        {filteredBlocks.length} {copy.matchesLabel}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[6px] border border-[#2e2e2e] bg-[#0b0b0b] px-4 py-1.5 text-xs font-medium text-[#d4d4d8] hover:border-[#3f3f46] hover:text-white"
-                      >
-                        {copy.clearSearch}
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 text-sm text-[#d4d4d8] select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeNotRecorded}
+                        onChange={(e) => setIncludeNotRecorded(e.target.checked)}
+                        className="h-4 w-4 shrink-0 cursor-pointer accent-white"
+                      />
+                      <span>{copy.includeNotRecordedLabel}</span>
+                    </label>
+                    {searchQuery && (
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs text-[#a1a1aa] tabular-nums">
+                          {filteredBlocks.length} {copy.matchesLabel}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="inline-flex min-h-[44px] cursor-pointer items-center rounded-[6px] border border-[#2e2e2e] bg-[#0b0b0b] px-4 py-1.5 text-xs font-medium text-[#d4d4d8] hover:border-[#3f3f46] hover:text-white"
+                        >
+                          {copy.clearSearch}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
+              {/* E2: Dismissible Recording Details Panel */}
+              {infoPanelOpen && (
+                <div
+                  className={`mx-4 mt-4 rounded-[10px] border px-4 py-3 sm:mx-6 ${
+                    activeStatus === 'incomplete'
+                      ? 'border-[#5a4119] bg-[#17130d]'
+                      : 'border-[#262626] bg-[#0f0f0f]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-2.5 text-sm">
+                      <div className="font-semibold text-white">
+                        {copy.infoPanelTitle}
+                      </div>
+                      <p
+                        className={`leading-relaxed ${
+                          activeStatus === 'incomplete'
+                            ? 'text-[#fde68a]'
+                            : 'text-[#d4d4d8]'
+                        }`}
+                      >
+                        {activeStatus === 'incomplete'
+                          ? `${copy.incompleteNoticePrefix} ${formatHMS(
+                              activeRecord.lastRecordedTime ||
+                                activeRecord.durationSeconds ||
+                                0,
+                            )}${copy.incompleteNoticeSuffix}`
+                          : copy.completeNotice}
+                      </p>
+
+                      <div className="grid grid-cols-1 gap-2 pt-1 text-xs sm:grid-cols-2">
+                        <div>
+                          <div className="font-medium text-[#a1a1aa]">
+                            {copy.recordedRangesLabel}
+                          </div>
+                          <div className="mt-1 space-y-1 font-mono text-[#e4e4e7] tabular-nums">
+                            {activeRecord.recordedRanges &&
+                            activeRecord.recordedRanges.length > 0 ? (
+                              activeRecord.recordedRanges.map((rng, idx) => (
+                                <div key={`${rng.from}-${rng.to}-${idx}`}>
+                                  {formatHMS(rng.from)} - {formatHMS(rng.to)}
+                                </div>
+                              ))
+                            ) : activeRecord.durationSeconds > 0 ? (
+                              <div>
+                                00:00:00 - {formatHMS(activeRecord.durationSeconds)}
+                              </div>
+                            ) : (
+                              <div className="text-[#71717a]">{copy.noGapsLabel}</div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="font-medium text-[#a1a1aa]">
+                            {copy.notRecordedRangesLabel}
+                          </div>
+                          <div className="mt-1 space-y-1 font-mono text-[#d4d4d8] tabular-nums">
+                            {activeRecord.gaps && activeRecord.gaps.length > 0 ? (
+                              activeRecord.gaps.map((gap: RecordingGap, idx: number) => (
+                                <div key={`${gap.type}-${gap.from}-${gap.to}-${idx}`}>
+                                  {formatHMS(gap.from)} - {formatHMS(gap.to)}{' '}
+                                  <span className="font-sans text-[#a1a1aa]">
+                                    ({copy.gapReasons[gap.type] || gap.type})
+                                  </span>
+                                </div>
+                              ))
+                            ) : (
+                              <div className="font-sans text-[#71717a]">
+                                {copy.noGapsLabel}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {activeRecord.pendingChunks &&
+                        activeRecord.pendingChunks.length > 0 && (
+                          <div className="pt-1 text-xs">
+                            <div className="font-medium text-[#fbbf24]">
+                              {copy.pendingPartsLabel}
+                            </div>
+                            <div className="mt-1 space-y-1 font-mono text-[#fde68a] tabular-nums">
+                              {activeRecord.pendingChunks.map((ch, idx) => {
+                                const start = ch.videoStartSec || 0;
+                                const end =
+                                  ch.videoEndSec && ch.videoEndSec > start
+                                    ? ch.videoEndSec
+                                    : start + (ch.expectedDurationSec || 900);
+                                return (
+                                  <div key={`${ch.chunkIndex}-${idx}`}>
+                                    {formatHMS(start)} - {formatHMS(end)}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setInfoPanelOpen(false)}
+                      aria-label={copy.closeInfoPanelAria}
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[#a1a1aa] transition-colors hover:bg-[#1a1a1a] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Verbatim Transcript Paragraphs */}
-              <div className="divide-y divide-[#222222] pb-8 lg:pb-0">
+              <div className="mt-4 divide-y divide-[#222222] border-t border-[#222222] pb-8 lg:pb-0">
                 {filteredBlocks.length === 0 ? (
                   <div className="px-4 py-14 text-center text-[16px] text-[#a1a1aa] sm:px-6">
                     {copy.noMatchesText}
                   </div>
                 ) : (
-                  filteredBlocks.map((block) => (
-                    <div
-                      key={block.id}
-                      className="min-w-0 px-4 py-5 transition-colors hover:bg-[#171717] sm:px-6"
-                    >
-                      <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                        <span className="font-mono text-xs font-medium text-[#71717a] tabular-nums">
-                          [{block.timestamp}]
-                        </span>
-                        <span className="text-xs font-semibold text-[#d4d4d8]">
-                          {block.speaker}
-                        </span>
+                  filteredBlocks.map((block) =>
+                    block.isNotRecordedMarker ? (
+                      <div
+                        key={block.id}
+                        className="min-w-0 bg-[#101010] px-4 py-3 sm:px-6"
+                      >
+                        <p className="break-words font-mono text-xs leading-relaxed text-[#8a8a93] tabular-nums [overflow-wrap:anywhere]">
+                          <span className="mr-2 text-[#6b6b73]">
+                            [{block.timestamp}]
+                          </span>
+                          {highlightText(block.text, searchQuery)}
+                        </p>
                       </div>
-                      <p className="break-words whitespace-pre-line text-[16px] leading-[1.75] text-[#e4e4e7] [overflow-wrap:anywhere]">
-                        {highlightText(block.text, searchQuery)}
-                      </p>
-                    </div>
-                  ))
+                    ) : (
+                      <div
+                        key={block.id}
+                        className="min-w-0 px-4 py-5 transition-colors hover:bg-[#171717] sm:px-6"
+                      >
+                        <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                          <span className="font-mono text-xs font-medium text-[#71717a] tabular-nums">
+                            [{block.timestamp}]
+                          </span>
+                          <span className="text-xs font-semibold text-[#d4d4d8]">
+                            {block.speaker}
+                          </span>
+                        </div>
+                        <p className="break-words whitespace-pre-line text-[16px] leading-[1.75] text-[#e4e4e7] [overflow-wrap:anywhere]">
+                          {highlightText(block.text, searchQuery)}
+                        </p>
+                      </div>
+                    ),
+                  )
                 )}
               </div>
             </div>

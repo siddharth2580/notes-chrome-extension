@@ -458,6 +458,167 @@ export const POPUP_HTML = `<!doctype html>
         font-size: 12px;
         line-height: 1.45;
       }
+
+      .pending-card {
+        background-color: #17130d;
+        border: 1px solid #4d3816;
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 12px;
+      }
+
+      .pending-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: #fde68a;
+      }
+
+      .pending-count {
+        font-size: 11px;
+        font-weight: 500;
+        color: #fbbf24;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .pending-list {
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin: 8px 0;
+      }
+
+      .pending-item {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+        color: #fef3c7;
+        background-color: #0f0d09;
+        border: 1px solid #382911;
+        border-radius: 6px;
+        padding: 5px 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .pending-msg {
+        font-size: 11px;
+        color: #fde68a;
+        line-height: 1.45;
+        margin-bottom: 8px;
+      }
+
+      .pending-feedback {
+        font-size: 11px;
+        color: #e4e4e7;
+        line-height: 1.4;
+        margin-top: 7px;
+      }
+
+      .pending-feedback.err {
+        color: #fca5a5;
+      }
+
+      .btn-retry {
+        width: 100%;
+        background-color: #fbbf24;
+        border: 1px solid #fbbf24;
+        color: #0b0b0b;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 8px 12px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: opacity 180ms ease, background-color 180ms ease;
+      }
+
+      .btn-retry:hover:not(:disabled) {
+        background-color: #f59e0b;
+      }
+
+      .btn-retry:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .continue-card {
+        background-color: #141414;
+        border: 1px solid #333333;
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 12px;
+      }
+
+      .continue-card.armed {
+        border-color: #ffffff;
+        background-color: #1a1a1a;
+      }
+
+      .continue-hint {
+        font-size: 11px;
+        color: #a1a1aa;
+        line-height: 1.45;
+        margin-bottom: 9px;
+      }
+
+      .continue-actions {
+        display: flex;
+        gap: 8px;
+      }
+
+      .btn-continue {
+        flex: 1;
+        background-color: #1f1f1f;
+        border: 1px solid #3f3f46;
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 8px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background-color 180ms ease, border-color 180ms ease;
+      }
+
+      .btn-continue:hover:not(:disabled) {
+        background-color: #2a2a2a;
+        border-color: #71717a;
+      }
+
+      .btn-continue.armed {
+        background-color: #ffffff;
+        border-color: #ffffff;
+        color: #0b0b0b;
+      }
+
+      .btn-continue-cancel {
+        background-color: transparent;
+        border: 1px solid #333333;
+        color: #a1a1aa;
+        font-size: 12px;
+        font-weight: 500;
+        padding: 8px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      .btn-continue-cancel:hover {
+        color: #ffffff;
+        border-color: #52525b;
+      }
+
+      .incomplete-note {
+        margin-top: 9px;
+        font-size: 11px;
+        color: #fde68a;
+        background-color: #17130d;
+        border: 1px solid #4d3816;
+        border-radius: 7px;
+        padding: 8px 10px;
+        line-height: 1.45;
+        text-align: left;
+      }
     </style>
   </head>
   <body>
@@ -554,10 +715,35 @@ export const POPUP_HTML = `<!doctype html>
         </div>
       </section>
 
+      <!-- Pending Parts Retry Card (D4/D6) -->
+      <section id="pendingCard" class="pending-card hidden">
+        <div class="card-head" style="margin-bottom: 4px;">
+          <span id="pendingTitle" class="pending-title">Pending parts</span>
+          <span id="pendingCount" class="pending-count"></span>
+        </div>
+        <ul id="pendingList" class="pending-list"></ul>
+        <div id="pendingErrorMsg" class="pending-msg hidden"></div>
+        <button id="retryPendingBtn" class="btn-retry" type="button">Retry now</button>
+        <div id="pendingFeedback" class="pending-feedback hidden"></div>
+      </section>
+
+      <!-- Continue Previous Session Card (D5) -->
+      <section id="continueCard" class="continue-card hidden">
+        <div class="card-head" style="margin-bottom: 6px;">
+          <span id="continueTitle" class="section-title">Continue previous class</span>
+        </div>
+        <div id="continueHint" class="continue-hint"></div>
+        <div class="continue-actions">
+          <button id="continueBtn" class="btn-continue" type="button">Continue from 00:00:00</button>
+          <button id="continueCancelBtn" class="btn-continue-cancel hidden" type="button">Cancel</button>
+        </div>
+      </section>
+
       <!-- Live Status & Timer -->
       <section class="card timer-panel">
         <div id="timerDisplay" class="timer">00:00:00</div>
         <div id="statusText" class="status-text">Ready to record active class tab.</div>
+        <div id="incompleteNotice" class="incomplete-note hidden"></div>
       </section>
 
       <div id="idleActions" class="actions single">
@@ -608,6 +794,9 @@ export const POPUP_JS = `const UI_COPY = {
     statusWaiting: 'Waiting for video to play...',
     statusRecording: 'Recording lecture audio in background...',
     statusPaused: 'Paused - Video Stopped',
+    statusPausedFrozen: 'Paused - Video froze / buffering',
+    statusPausedSilent: 'Paused - No speech or break detected',
+    statusPausedSkip: 'Paused - Break skipped (waiting for play)',
     statusForwarded: 'Skipped forward — set video back to continue.',
     statusRewound: 'Rewound — waiting to catch up to recorded point.',
     statusProcessing: 'Transcribing chunks & syncing to Saved Transcripts...',
@@ -617,7 +806,23 @@ export const POPUP_JS = `const UI_COPY = {
     pauseBtn: 'Pause',
     resumeBtn: 'Resume',
     stopBtn: 'Stop & Save',
-    chunksSuffix: 'chunk(s) processed'
+    chunksSuffix: 'chunk(s) processed',
+    pendingTitle: 'Pending parts',
+    pendingCountSuffix: 'waiting',
+    pendingPartPrefix: 'Part',
+    pendingApiIssueMsg:
+      'Your API key limit is reached or the provider has a problem. Try again after the limit resets or the provider recovers.',
+    retryNowBtn: 'Retry now',
+    retryingBtn: 'Retrying...',
+    pendingAllDone: 'All pending parts transcribed and merged into your saved transcript.',
+    pendingStillWaiting: 'Some parts are still waiting for the API. They stay saved locally.',
+    continueTitle: 'Resume previous recording',
+    continueFromPrefix: 'Continue from',
+    continueHintIdle: 'Seek the video to that timestamp, click below, then press Start Recording.',
+    continueHintArmed: 'Ready to append to the same transcript. Press Start Recording when ready.',
+    continueCancelBtn: 'Cancel',
+    incompleteSavedPrefix: 'Transcript saved up to',
+    incompleteSavedMid: 'part(s) are waiting for the API. Open the Notes popup later to finish.'
   },
   hi: {
     lastNotes: 'Pichle Notes',
@@ -649,6 +854,9 @@ export const POPUP_JS = `const UI_COPY = {
     statusWaiting: 'Video play hone ka intezaar hai...',
     statusRecording: 'Lecture audio background mein record ho rahi hai...',
     statusPaused: 'Paused - Video ruka hua hai',
+    statusPausedFrozen: 'Paused - Video freeze / buffering',
+    statusPausedSilent: 'Paused - Koi speech nahi mili (break)',
+    statusPausedSkip: 'Paused - Break skip hua (play ka intezaar)',
     statusForwarded: 'Aage skip hua — jaari rakhne ke liye video wapas set karein.',
     statusRewound: 'Video peeche hua — record point tak catch up ka intezaar hai.',
     statusProcessing: 'Transcript chunks Saved Transcripts mein sync ho rahe hain...',
@@ -658,7 +866,23 @@ export const POPUP_JS = `const UI_COPY = {
     pauseBtn: 'Pause',
     resumeBtn: 'Resume',
     stopBtn: 'Stop aur Save',
-    chunksSuffix: 'chunk(s) process ho gaye'
+    chunksSuffix: 'chunk(s) process ho gaye',
+    pendingTitle: 'Pending parts',
+    pendingCountSuffix: 'waiting',
+    pendingPartPrefix: 'Part',
+    pendingApiIssueMsg:
+      'Aapki API key limit poori ho gayi hai ya provider mein problem hai. Limit reset hone ya provider theek hone ke baad dobara try karein.',
+    retryNowBtn: 'Retry now',
+    retryingBtn: 'Retry ho raha hai...',
+    pendingAllDone: 'Saare pending parts transcribe hokar usi transcript mein merge ho gaye.',
+    pendingStillWaiting: 'Kuch parts abhi API ka intezaar kar rahe hain. Audio locally safe hai.',
+    continueTitle: 'Pichli recording continue karein',
+    continueFromPrefix: 'Continue from',
+    continueHintIdle: 'Video ko is time par le jayein, neeche click karein, phir Start Recording dabayein.',
+    continueHintArmed: 'Usi transcript mein aage jodne ke liye ready hai. Start Recording dabayein.',
+    continueCancelBtn: 'Cancel',
+    incompleteSavedPrefix: 'Transcript save hua hai',
+    incompleteSavedMid: 'part(s) API ka intezaar kar rahe hain. Baad mein Notes popup kholkar poora karein.'
   }
 };
 
@@ -686,8 +910,23 @@ const langHinglishBtn = document.getElementById('langHinglishBtn');
 const langEnglishBtn = document.getElementById('langEnglishBtn');
 const speedBanner = document.getElementById('speedBanner');
 
+const pendingCard = document.getElementById('pendingCard');
+const pendingTitle = document.getElementById('pendingTitle');
+const pendingCount = document.getElementById('pendingCount');
+const pendingList = document.getElementById('pendingList');
+const pendingErrorMsg = document.getElementById('pendingErrorMsg');
+const retryPendingBtn = document.getElementById('retryPendingBtn');
+const pendingFeedback = document.getElementById('pendingFeedback');
+
+const continueCard = document.getElementById('continueCard');
+const continueTitle = document.getElementById('continueTitle');
+const continueHint = document.getElementById('continueHint');
+const continueBtn = document.getElementById('continueBtn');
+const continueCancelBtn = document.getElementById('continueCancelBtn');
+
 const timerDisplay = document.getElementById('timerDisplay');
 const statusText = document.getElementById('statusText');
+const incompleteNotice = document.getElementById('incompleteNotice');
 const idleActions = document.getElementById('idleActions');
 const activeActions = document.getElementById('activeActions');
 const startBtn = document.getElementById('startBtn');
@@ -701,6 +940,11 @@ let currentState = null;
 let timerInterval = null;
 let detectedDurationLabel = null;
 let keyFeedbackMode = 'default';
+let pendingSessions = [];
+let continueSession = null;
+let armedContinueSession = null;
+let retryInProgress = false;
+let lastPendingFeedback = { text: '', isErr: false };
 
 function t() {
   return UI_COPY[uiLang] || UI_COPY.en;
@@ -711,6 +955,14 @@ function formatDuration(ms) {
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
+  return [h, m, s].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+function formatHMS(totalSeconds) {
+  const sec = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
   return [h, m, s].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
@@ -836,6 +1088,8 @@ function applyUiLanguage(lang, animate = false) {
 
     startBtn.textContent = c.startBtn;
     stopBtn.textContent = c.stopBtn;
+    renderPendingCard();
+    renderContinueCard();
     if (currentState) {
       applyState(currentState);
     } else {
@@ -861,10 +1115,118 @@ function setNotesLangUI(lang) {
   langEnglishBtn.classList.toggle('active', selectedNotesLang === 'english');
 }
 
+function isQuotaOrProviderError(errKind, errText) {
+  if (errKind === 'quota' || errKind === 'auth' || errKind === 'provider') return true;
+  const s = String(errText || '').toLowerCase();
+  return /quota|rate limit|429|401|403|api key|500|502|503|504|overloaded|unavailable/.test(s);
+}
+
+function renderPendingCard() {
+  const c = t();
+  const activeRecording =
+    currentState &&
+    (currentState.isRecording ||
+      currentState.status === 'countdown' ||
+      currentState.status === 'waiting_for_play' ||
+      currentState.status === 'processing');
+
+  const allItems = [];
+  let hasApiIssue = false;
+  for (const sess of pendingSessions || []) {
+    const chunks = Array.isArray(sess.pendingChunks) ? sess.pendingChunks : [];
+    if (isQuotaOrProviderError(sess.errorKind, sess.error)) hasApiIssue = true;
+    for (const ch of chunks) {
+      if (isQuotaOrProviderError(ch.errorKind, ch.error)) hasApiIssue = true;
+      allItems.push({
+        sessionId: sess.sessionId || ch.sessionId || '',
+        chunkIndex: ch.chunkIndex,
+        startSec: Number(ch.videoStartSec) || 0,
+        endSec:
+          Number(ch.videoEndSec) > Number(ch.videoStartSec)
+            ? Number(ch.videoEndSec)
+            : (Number(ch.videoStartSec) || 0) + (Number(ch.expectedDurationSec) || 900)
+      });
+    }
+  }
+
+  if (!allItems.length) {
+    pendingCard.classList.add('hidden');
+    return;
+  }
+
+  pendingCard.classList.remove('hidden');
+  pendingTitle.textContent = c.pendingTitle;
+  pendingCount.textContent = \`\${allItems.length} \${c.pendingCountSuffix}\`;
+  pendingList.textContent = '';
+  for (const item of allItems.slice(0, 6)) {
+    const li = document.createElement('li');
+    li.className = 'pending-item';
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = \`\${c.pendingPartPrefix} \${Number(item.chunkIndex || 0) + 1}\`;
+    const rangeSpan = document.createElement('span');
+    rangeSpan.textContent = \`\${formatHMS(item.startSec)} - \${formatHMS(item.endSec)}\`;
+    li.appendChild(labelSpan);
+    li.appendChild(rangeSpan);
+    pendingList.appendChild(li);
+  }
+
+  if (hasApiIssue || (currentState && isQuotaOrProviderError(currentState.apiIssueErrorKind, ''))) {
+    pendingErrorMsg.textContent = c.pendingApiIssueMsg;
+    pendingErrorMsg.classList.remove('hidden');
+  } else {
+    pendingErrorMsg.textContent = '';
+    pendingErrorMsg.classList.add('hidden');
+  }
+
+  retryPendingBtn.disabled = retryInProgress || Boolean(activeRecording);
+  retryPendingBtn.textContent = retryInProgress ? c.retryingBtn : c.retryNowBtn;
+
+  if (lastPendingFeedback.text) {
+    pendingFeedback.textContent = lastPendingFeedback.text;
+    pendingFeedback.className = lastPendingFeedback.isErr
+      ? 'pending-feedback err'
+      : 'pending-feedback';
+    pendingFeedback.classList.remove('hidden');
+  } else {
+    pendingFeedback.classList.add('hidden');
+  }
+}
+
+function renderContinueCard() {
+  const c = t();
+  const isBusy =
+    currentState &&
+    (currentState.isRecording ||
+      currentState.status === 'countdown' ||
+      currentState.status === 'waiting_for_play' ||
+      currentState.status === 'processing');
+
+  if (!continueSession || isBusy || !(Number(continueSession.continueFromSec) > 0)) {
+    continueCard.classList.add('hidden');
+    return;
+  }
+
+  const armed =
+    armedContinueSession && armedContinueSession.id === continueSession.id;
+  const hms = formatHMS(continueSession.continueFromSec);
+
+  continueCard.classList.remove('hidden');
+  continueCard.classList.toggle('armed', Boolean(armed));
+  continueTitle.textContent = c.continueTitle;
+  continueHint.textContent = armed ? c.continueHintArmed : c.continueHintIdle;
+  continueBtn.textContent = \`\${c.continueFromPrefix} \${hms}\`;
+  continueBtn.classList.toggle('armed', Boolean(armed));
+  continueCancelBtn.textContent = c.continueCancelBtn;
+  continueCancelBtn.classList.toggle('hidden', !armed);
+}
+
 function applyState(state) {
   currentState = state;
   if (!state) return;
   const c = t();
+
+  incompleteNotice.classList.add('hidden');
+  incompleteNotice.textContent = '';
 
   if (state.status === 'countdown') {
     stopTimerLoop();
@@ -877,6 +1239,8 @@ function applyState(state) {
     stopBtn.textContent = c.cancelBtn;
     stopBtn.disabled = false;
     showError('');
+    renderPendingCard();
+    renderContinueCard();
     return;
   }
 
@@ -891,6 +1255,8 @@ function applyState(state) {
     stopBtn.textContent = c.cancelBtn;
     stopBtn.disabled = false;
     showError('');
+    renderPendingCard();
+    renderContinueCard();
     return;
   }
 
@@ -908,6 +1274,15 @@ function applyState(state) {
       } else if (state.pauseSource === 'rewound') {
         statusText.textContent = c.statusRewound;
         pauseResumeBtn.disabled = true;
+      } else if (state.pauseSource === 'frozen') {
+        statusText.textContent = c.statusPausedFrozen;
+        pauseResumeBtn.disabled = false;
+      } else if (state.pauseSource === 'silent') {
+        statusText.textContent = c.statusPausedSilent;
+        pauseResumeBtn.disabled = false;
+      } else if (state.pauseSource === 'skipped') {
+        statusText.textContent = c.statusPausedSkip;
+        pauseResumeBtn.disabled = false;
       } else {
         statusText.textContent = c.statusPaused;
         pauseResumeBtn.disabled = false;
@@ -922,6 +1297,8 @@ function applyState(state) {
     }
     stopBtn.disabled = false;
     showError('');
+    renderPendingCard();
+    renderContinueCard();
     return;
   }
 
@@ -936,6 +1313,8 @@ function applyState(state) {
     statusText.textContent = c.statusProcessing;
     startBtn.disabled = true;
     showError('');
+    renderPendingCard();
+    renderContinueCard();
     return;
   }
 
@@ -943,11 +1322,19 @@ function applyState(state) {
   statusText.textContent = c.statusReady;
   startBtn.disabled = false;
 
+  if (state.sessionStatus === 'incomplete' && Number(state.pendingChunksCount) > 0) {
+    const savedSec = Number(state.lastRecordedTime) || Number(state.recordedUntil) || 0;
+    incompleteNotice.textContent = \`\${c.incompleteSavedPrefix} \${formatHMS(savedSec)}. \${state.pendingChunksCount} \${c.incompleteSavedMid}\`;
+    incompleteNotice.classList.remove('hidden');
+  }
+
   if (state.status === 'error' && state.error) {
     showError(state.error);
   } else {
     showError('');
   }
+  renderPendingCard();
+  renderContinueCard();
 }
 
 async function verifyGeminiKey(apiKey) {
@@ -996,12 +1383,34 @@ async function detectActiveVideoDuration() {
   } catch (_) {}
 }
 
+async function refreshState() {
+  const resp = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
+  if (resp && resp.ok) {
+    pendingSessions = Array.isArray(resp.pendingSessions) ? resp.pendingSessions : [];
+    continueSession = resp.continueSession || null;
+    if (
+      armedContinueSession &&
+      (!continueSession || armedContinueSession.id !== continueSession.id)
+    ) {
+      armedContinueSession = null;
+    }
+    currentState = resp.state;
+    applyState(currentState);
+    if (resp.hasNotes) {
+      openNotesBtn.classList.remove('hidden');
+    }
+  }
+  return resp;
+}
+
 async function init() {
   const resp = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
   if (resp && resp.ok) {
     const s = resp.settings || {};
     rememberToggle.checked = s.rememberOnDevice !== false;
     setNotesLangUI(s.notesLanguage || 'hinglish');
+    pendingSessions = Array.isArray(resp.pendingSessions) ? resp.pendingSessions : [];
+    continueSession = resp.continueSession || null;
 
     if (resp.apiKey) {
       apiKeyInput.value = resp.apiKey;
@@ -1087,6 +1496,65 @@ langEnglishBtn.addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'SAVE_PREFS', notesLanguage: 'english' });
 });
 
+retryPendingBtn.addEventListener('click', async () => {
+  if (retryInProgress || !pendingSessions.length) return;
+  const target = pendingSessions[0];
+  retryInProgress = true;
+  lastPendingFeedback = { text: '', isErr: false };
+  renderPendingCard();
+
+  try {
+    const resp = await chrome.runtime.sendMessage({
+      type: 'RETRY_PENDING_PARTS',
+      sessionId: target.sessionId || ''
+    });
+    await refreshState();
+    const c = t();
+    if (resp && resp.ok) {
+      if (!pendingSessions.length) {
+        lastPendingFeedback = { text: c.pendingAllDone, isErr: false };
+      } else {
+        lastPendingFeedback = {
+          text: isQuotaOrProviderError(resp.errorKind, resp.error)
+            ? c.pendingApiIssueMsg
+            : c.pendingStillWaiting,
+          isErr: true
+        };
+      }
+    } else {
+      lastPendingFeedback = {
+        text: isQuotaOrProviderError(resp && resp.errorKind, resp && resp.error)
+          ? c.pendingApiIssueMsg
+          : (resp && resp.error) || c.pendingStillWaiting,
+        isErr: true
+      };
+    }
+  } catch (err) {
+    lastPendingFeedback = {
+      text: (err && err.message) || t().pendingStillWaiting,
+      isErr: true
+    };
+  } finally {
+    retryInProgress = false;
+    renderPendingCard();
+  }
+});
+
+continueBtn.addEventListener('click', () => {
+  if (!continueSession) return;
+  if (armedContinueSession && armedContinueSession.id === continueSession.id) {
+    armedContinueSession = null;
+  } else {
+    armedContinueSession = continueSession;
+  }
+  renderContinueCard();
+});
+
+continueCancelBtn.addEventListener('click', () => {
+  armedContinueSession = null;
+  renderContinueCard();
+});
+
 startBtn.addEventListener('click', async () => {
   showError('');
 
@@ -1101,15 +1569,23 @@ startBtn.addEventListener('click', async () => {
   startBtn.disabled = true;
   statusText.textContent = t().statusStarting;
 
-  const resp = await chrome.runtime.sendMessage({
+  const payload = {
     type: 'START_RECORDING',
     videoLengthInput: rawDuration,
     targetDurationSec: parsedDurationSec,
     notesLanguage: selectedNotesLang,
     uiLanguage: uiLang
-  });
+  };
+  if (armedContinueSession) {
+    payload.continueRecordId = armedContinueSession.id;
+    payload.continueSessionId = armedContinueSession.sessionId || '';
+    payload.continueFromSec = armedContinueSession.continueFromSec || 0;
+  }
+
+  const resp = await chrome.runtime.sendMessage(payload);
 
   if (resp && resp.ok) {
+    armedContinueSession = null;
     applyState(resp.state);
   } else {
     startBtn.disabled = false;
@@ -1136,6 +1612,7 @@ stopBtn.addEventListener('click', async () => {
   const resp = await chrome.runtime.sendMessage({ type: 'STOP_RECORDING' });
   if (resp && resp.ok) {
     applyState(resp.state);
+    refreshState();
   } else {
     showError((resp && resp.error) || 'Could not stop recording.');
   }
@@ -1152,6 +1629,9 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
   if (changes.latestNotes && changes.latestNotes.newValue) {
     openNotesBtn.classList.remove('hidden');
+  }
+  if (changes.pendingPartsMap || changes.notesHistory) {
+    refreshState();
   }
 });
 

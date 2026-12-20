@@ -1,9 +1,44 @@
+export interface VideoRange {
+  from: number;
+  to: number;
+}
+
+export interface RecordingGap {
+  type: 'paused' | 'frozen' | 'silent' | 'skipped' | 'rewound-wait';
+  from: number;
+  to: number;
+}
+
+export interface RecordingEventItem {
+  id: string;
+  kind: 'recorded' | 'gap' | 'api';
+  type: string;
+  from: number;
+  to: number;
+  text?: string;
+  timestamp: number;
+}
+
+export interface PendingChunkInfo {
+  sessionId: string;
+  recordId?: string;
+  chunkIndex: number;
+  videoStartSec?: number;
+  videoEndSec?: number;
+  expectedDurationSec?: number;
+  error?: string;
+  errorKind?: string;
+  attempts?: number;
+  updatedAt?: number;
+}
+
 export interface TranscriptBlock {
   id: string;
   timestamp: string;
   seconds: number;
   speaker: string;
   text: string;
+  isNotRecordedMarker?: boolean;
 }
 
 export interface SavedTranscriptRecord {
@@ -17,6 +52,14 @@ export interface SavedTranscriptRecord {
   chunksCount: number;
   transcript: string;
   source: 'extension' | 'imported' | 'sample';
+  status?: 'complete' | 'incomplete';
+  lastRecordedTime?: number;
+  continueFromSec?: number;
+  recordedRanges?: VideoRange[];
+  gaps?: RecordingGap[];
+  recordingEvents?: RecordingEventItem[];
+  pendingChunks?: PendingChunkInfo[];
+  errorKind?: string;
 }
 
 const DB_NAME = 'NotesTranscriptsDB';
@@ -24,12 +67,121 @@ const DB_VERSION = 1;
 const STORE_NAME = 'transcripts';
 export const LOCAL_STORAGE_KEY = 'notes_saved_transcripts_v1';
 
+const VALID_GAP_TYPES = new Set<RecordingGap['type']>([
+  'paused',
+  'frozen',
+  'silent',
+  'skipped',
+  'rewound-wait',
+]);
+
+function normalizeRanges(raw: unknown): VideoRange[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: VideoRange[] = [];
+  for (const r of raw) {
+    if (!r || typeof r !== 'object') continue;
+    const obj = r as Record<string, unknown>;
+    const from = Number(obj.from);
+    const to = Number(obj.to);
+    if (Number.isFinite(from) && Number.isFinite(to) && to > from) {
+      out.push({ from: Math.max(0, Math.round(from)), to: Math.round(to) });
+    }
+  }
+  return out;
+}
+
+function normalizeGaps(raw: unknown): RecordingGap[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RecordingGap[] = [];
+  for (const g of raw) {
+    if (!g || typeof g !== 'object') continue;
+    const obj = g as Record<string, unknown>;
+    const type = String(obj.type || '') as RecordingGap['type'];
+    const from = Number(obj.from);
+    const to = Number(obj.to);
+    if (
+      VALID_GAP_TYPES.has(type) &&
+      Number.isFinite(from) &&
+      Number.isFinite(to) &&
+      to >= from
+    ) {
+      out.push({ type, from: Math.max(0, Math.round(from)), to: Math.round(to) });
+    }
+  }
+  return out;
+}
+
+function normalizeRecordingEvents(raw: unknown): RecordingEventItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RecordingEventItem[] = [];
+  for (const ev of raw) {
+    if (!ev || typeof ev !== 'object') continue;
+    const obj = ev as Record<string, unknown>;
+    const kind =
+      obj.kind === 'recorded' || obj.kind === 'gap' || obj.kind === 'api'
+        ? obj.kind
+        : 'gap';
+    out.push({
+      id: typeof obj.id === 'string' && obj.id ? obj.id : `ev-${out.length}`,
+      kind,
+      type: typeof obj.type === 'string' ? obj.type : '',
+      from: Number.isFinite(Number(obj.from)) ? Math.max(0, Number(obj.from)) : 0,
+      to: Number.isFinite(Number(obj.to)) ? Math.max(0, Number(obj.to)) : 0,
+      text: typeof obj.text === 'string' ? obj.text : undefined,
+      timestamp: Number.isFinite(Number(obj.timestamp))
+        ? Number(obj.timestamp)
+        : Date.now(),
+    });
+  }
+  return out;
+}
+
+function normalizePendingChunks(raw: unknown): PendingChunkInfo[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: PendingChunkInfo[] = [];
+  for (const ch of raw) {
+    if (!ch || typeof ch !== 'object') continue;
+    const obj = ch as Record<string, unknown>;
+    const chunkIndex = Number(obj.chunkIndex);
+    if (!Number.isFinite(chunkIndex)) continue;
+    out.push({
+      sessionId: typeof obj.sessionId === 'string' ? obj.sessionId : '',
+      recordId: typeof obj.recordId === 'string' ? obj.recordId : undefined,
+      chunkIndex: Math.max(0, Math.floor(chunkIndex)),
+      videoStartSec: Number.isFinite(Number(obj.videoStartSec))
+        ? Math.max(0, Number(obj.videoStartSec))
+        : undefined,
+      videoEndSec: Number.isFinite(Number(obj.videoEndSec))
+        ? Math.max(0, Number(obj.videoEndSec))
+        : undefined,
+      expectedDurationSec: Number.isFinite(Number(obj.expectedDurationSec))
+        ? Math.max(0, Number(obj.expectedDurationSec))
+        : undefined,
+      error: typeof obj.error === 'string' ? obj.error : undefined,
+      errorKind: typeof obj.errorKind === 'string' ? obj.errorKind : undefined,
+      attempts: Number.isFinite(Number(obj.attempts))
+        ? Math.max(0, Math.floor(Number(obj.attempts)))
+        : undefined,
+      updatedAt: Number.isFinite(Number(obj.updatedAt))
+        ? Number(obj.updatedAt)
+        : undefined,
+    });
+  }
+  return out;
+}
+
 function normalizeRecord(raw: unknown): SavedTranscriptRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
   const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : '';
   const transcript = typeof item.transcript === 'string' ? item.transcript : '';
   if (!id || !transcript.trim()) return null;
+
+  const pendingChunks = normalizePendingChunks(item.pendingChunks);
+  const rawStatus =
+    item.status === 'incomplete' || item.status === 'complete'
+      ? item.status
+      : undefined;
 
   return {
     id,
@@ -39,8 +191,7 @@ function normalizeRecord(raw: unknown): SavedTranscriptRecord | null {
         : typeof item.tabTitle === 'string' && item.tabTitle.trim()
           ? item.tabTitle.trim()
           : 'Online Class Transcript',
-    tabTitle:
-      typeof item.tabTitle === 'string' ? item.tabTitle : '',
+    tabTitle: typeof item.tabTitle === 'string' ? item.tabTitle : '',
     createdAt:
       typeof item.createdAt === 'string' && item.createdAt
         ? item.createdAt
@@ -63,6 +214,20 @@ function normalizeRecord(raw: unknown): SavedTranscriptRecord | null {
       item.source === 'imported' || item.source === 'sample'
         ? item.source
         : 'extension',
+    status: rawStatus || (pendingChunks && pendingChunks.length > 0 ? 'incomplete' : undefined),
+    lastRecordedTime:
+      typeof item.lastRecordedTime === 'number' && Number.isFinite(item.lastRecordedTime)
+        ? Math.max(0, Math.round(item.lastRecordedTime))
+        : undefined,
+    continueFromSec:
+      typeof item.continueFromSec === 'number' && Number.isFinite(item.continueFromSec)
+        ? Math.max(0, Math.round(item.continueFromSec))
+        : undefined,
+    recordedRanges: normalizeRanges(item.recordedRanges),
+    gaps: normalizeGaps(item.gaps),
+    recordingEvents: normalizeRecordingEvents(item.recordingEvents),
+    pendingChunks,
+    errorKind: typeof item.errorKind === 'string' ? item.errorKind : undefined,
   };
 }
 
@@ -273,6 +438,22 @@ function fixSplitNumbers(text: string): string {
   return text.replace(/\b(\d)\s+(\d{3})\b/g, '$1$2');
 }
 
+export function isNotRecordedMarkerLine(line: string): boolean {
+  return /^(?:\[\d{1,2}:\d{2}(?::\d{2})?\]\s*)?\[NOT RECORDED\b/i.test(
+    String(line || '').trim(),
+  );
+}
+
+export function stripNotRecordedMarkers(transcript: string): string {
+  return String(transcript || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => !isNotRecordedMarkerLine(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function parseTranscriptBlocks(rawTranscript: string): TranscriptBlock[] {
   const normalized = String(rawTranscript || '')
     .replace(/\r\n/g, '\n')
@@ -295,7 +476,23 @@ export function parseTranscriptBlocks(rawTranscript: string): TranscriptBlock[] 
         blocks.push(current);
       }
       const timestamp = match[1];
-      const rest = fixSplitNumbers(stripSpeakerPrefix(match[2]));
+      const rawRest = match[2].trim();
+      const isMarker = isNotRecordedMarkerLine(rawRest);
+
+      if (isMarker) {
+        blocks.push({
+          id: `blk-${blocks.length}-${timestamp}-nr`,
+          timestamp,
+          seconds: parseTimestampToSeconds(timestamp),
+          speaker: '',
+          text: rawRest,
+          isNotRecordedMarker: true,
+        });
+        current = null;
+        continue;
+      }
+
+      const rest = fixSplitNumbers(stripSpeakerPrefix(rawRest));
 
       current = {
         id: `blk-${blocks.length}-${timestamp}`,
@@ -303,7 +500,21 @@ export function parseTranscriptBlocks(rawTranscript: string): TranscriptBlock[] 
         seconds: parseTimestampToSeconds(timestamp),
         speaker: '',
         text: rest,
+        isNotRecordedMarker: false,
       };
+    } else if (isNotRecordedMarkerLine(line)) {
+      if (current && current.text.trim()) {
+        blocks.push(current);
+        current = null;
+      }
+      blocks.push({
+        id: `blk-${blocks.length}-00:00:00-nr`,
+        timestamp: '00:00:00',
+        seconds: 0,
+        speaker: '',
+        text: line,
+        isNotRecordedMarker: true,
+      });
     } else if (current) {
       const cleaned = fixSplitNumbers(stripSpeakerPrefix(line));
       if (cleaned) {
@@ -320,6 +531,7 @@ export function parseTranscriptBlocks(rawTranscript: string): TranscriptBlock[] 
           seconds: 0,
           speaker: '',
           text: cleaned,
+          isNotRecordedMarker: false,
         };
       }
     }
@@ -332,7 +544,13 @@ export function parseTranscriptBlocks(rawTranscript: string): TranscriptBlock[] 
   return blocks;
 }
 
-export function formatTranscriptPlainText(record: SavedTranscriptRecord): string {
+export function formatTranscriptPlainText(
+  record: SavedTranscriptRecord,
+  includeNotRecorded = true,
+): string {
+  const body = includeNotRecorded
+    ? record.transcript.trim()
+    : stripNotRecordedMarkers(record.transcript);
   const header = [
     record.title || record.tabTitle || 'Lecture Transcript',
     `Date: ${new Date(record.createdAt).toLocaleString()}`,
@@ -340,7 +558,7 @@ export function formatTranscriptPlainText(record: SavedTranscriptRecord): string
     '------------------------------------------------------------',
     '',
   ].join('\n');
-  return `${header}${record.transcript.trim()}\n`;
+  return `${header}${body}\n`;
 }
 
 export function countTranscriptWords(transcript: string): number {

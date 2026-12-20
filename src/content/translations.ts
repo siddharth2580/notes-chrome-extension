@@ -128,6 +128,26 @@ export interface TranslationContent {
     syncedBanner: string;
     backToListButton: string;
     mobileExtensionNotice: string;
+    statusComplete: string;
+    statusIncomplete: string;
+    infoPanelTitle: string;
+    recordedRangesLabel: string;
+    notRecordedRangesLabel: string;
+    noGapsLabel: string;
+    pendingPartsLabel: string;
+    closeInfoPanelAria: string;
+    incompleteNoticePrefix: string;
+    incompleteNoticeSuffix: string;
+    completeNotice: string;
+    incompleteCopyHint: string;
+    gapReasons: {
+      paused: string;
+      frozen: string;
+      silent: string;
+      skipped: string;
+      'rewound-wait': string;
+    };
+    includeNotRecordedLabel: string;
   };
   pages: {
     backToHome: string;
@@ -350,6 +370,29 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
       backToListButton: 'Back to list',
       mobileExtensionNotice:
         'Notes works on Chrome for desktop (Windows, Mac, Linux). Chrome on phones and tablets does not support extensions. You can still read and copy saved transcripts here.',
+      statusComplete: 'Complete',
+      statusIncomplete: 'Incomplete (waiting for API)',
+      infoPanelTitle: 'Recording details',
+      recordedRangesLabel: 'Recorded ranges',
+      notRecordedRangesLabel: 'Not recorded',
+      noGapsLabel: 'None',
+      pendingPartsLabel: 'Pending parts (waiting for API)',
+      closeInfoPanelAria: 'Dismiss recording details',
+      incompleteNoticePrefix: 'Transcript saved up to',
+      incompleteNoticeSuffix:
+        '. Your API limit may have been reached or the provider had an issue. Open the Notes extension and click Retry or Continue after the limit resets.',
+      completeNotice:
+        'Full recording completed. Not-recorded ranges above had no lecture audio (paused, frozen, silent or skipped).',
+      incompleteCopyHint:
+        'Incomplete transcript — you can still copy what is saved so far, or retry pending parts in the Notes extension first.',
+      gapReasons: {
+        paused: 'video paused',
+        frozen: 'video froze',
+        silent: 'no speech/break',
+        skipped: 'break skipped',
+        'rewound-wait': 'rewound (already recorded)',
+      },
+      includeNotRecordedLabel: 'Include not-recorded markers when copying',
     },
     pages: {
       backToHome: 'Back to Home',
@@ -373,7 +416,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           },
           {
             heading: 'Smart Video Sync',
-            body: "Recording starts with a 3-second countdown and follows your video: it pauses when the video pauses, and if you rewind or skip ahead, Notes waits or warns you so nothing is recorded twice or missed. Timestamps match the video's own timeline.",
+            body: "Recording starts with a 3-second countdown and follows your video: it pauses when the video pauses, and if you rewind or skip ahead, Notes waits or warns you so nothing is recorded twice or missed. It also pauses on video freezes or long silence, supports skipping breaks, and lets you resume an incomplete session later. Timestamps match the video's own timeline.",
           },
         ],
         companionNotePrefix: 'Want notes? Paste your transcript into',
@@ -434,7 +477,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           },
           {
             heading: '2. Saved Locally in Saved Transcripts',
-            body: 'Your transcript is saved only in your browser (localStorage and IndexedDB). Audio of a failed chunk may be kept temporarily on your device so you can retry, and is removed once the transcript is complete.',
+            body: 'Your transcript is saved only in your browser (localStorage and IndexedDB). Audio of parts that could not be transcribed is kept temporarily on your device until they are transcribed.',
           },
           {
             heading: '3. Strict Local API Key Storage',
@@ -537,6 +580,21 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
             question: 'Does Notes work on mobile?',
             answer:
               'Recording needs Chrome on a computer. On phones and tablets you can open this website to read your transcripts, but not install the extension.',
+          },
+          {
+            question: 'What happens when the video pauses, freezes or the teacher is silent?',
+            answer:
+              'Notes pauses recording automatically whenever the video pauses, buffers/freezes, or stays silent for 30 continuous seconds, then resumes immediately when audio or playback returns. Each missed range is logged and marked in your transcript as [NOT RECORDED] with the reason.',
+          },
+          {
+            question: 'What if my Gemini limit is reached in the middle of a class?',
+            answer:
+              'Recording continues and finished audio parts are saved temporarily in your browser instead of being lost. Notes retries automatically every 5 minutes, and you can open the Notes popup anytime to click Retry now or Continue from the saved timestamp once your limit resets.',
+          },
+          {
+            question: 'How do I skip a break?',
+            answer:
+              'Click Skip Break on the floating widget during a class break. Recording pauses without triggering the 60-second forward warning, logs the break as [NOT RECORDED: break skipped], and resumes automatically when you press play after skipping ahead.',
           },
         ],
       },
@@ -730,6 +788,29 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
       backToListButton: 'List par wapas jayein',
       mobileExtensionNotice:
         'Notes desktop Chrome (Windows, Mac, Linux) par kaam karta hai. Phone aur tablet ke Chrome mein extensions support nahi hote. Aap yahan apne saved transcripts padh aur copy kar sakte hain.',
+      statusComplete: 'Complete',
+      statusIncomplete: 'Incomplete (waiting for API)',
+      infoPanelTitle: 'Recording details',
+      recordedRangesLabel: 'Recorded ranges',
+      notRecordedRangesLabel: 'Not recorded',
+      noGapsLabel: 'Koi nahi',
+      pendingPartsLabel: 'Pending parts (API ka intezaar)',
+      closeInfoPanelAria: 'Recording details band karein',
+      incompleteNoticePrefix: 'Transcript save hua hai',
+      incompleteNoticeSuffix:
+        ' tak. Shayad aapki API limit poori ho gayi ya provider mein problem thi. Limit reset hone ke baad Notes extension kholkar Retry ya Continue par click karein.',
+      completeNotice:
+        'Poori recording complete ho gayi. Upar diye not-recorded ranges mein koi lecture audio nahi thi (paused, frozen, silent ya skipped).',
+      incompleteCopyHint:
+        'Incomplete transcript — aap ab tak save hua hissa copy kar sakte hain, ya pehle Notes extension mein pending parts retry karein.',
+      gapReasons: {
+        paused: 'video paused',
+        frozen: 'video froze',
+        silent: 'no speech/break',
+        skipped: 'break skipped',
+        'rewound-wait': 'rewound (pehle se recorded)',
+      },
+      includeNotRecordedLabel: 'Include not-recorded markers when copying',
     },
     pages: {
       backToHome: 'Back to Home',
@@ -753,7 +834,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           },
           {
             heading: 'Smart Video Sync',
-            body: 'Recording 3-second countdown ke saath shuru hoti hai aur aapke video ke saath chalti hai: video pause hone par yeh pause ho jaati hai, aur agar aap rewind ya skip ahead karte hain to Notes wait karta hai ya warn karta hai taaki kuch double record ya miss na ho. Timestamps video ki apni timeline se match karte hain.',
+            body: 'Recording 3-second countdown ke saath shuru hoti hai aur aapke video ke saath chalti hai: video pause hone par yeh pause ho jaati hai, aur agar aap rewind ya skip ahead karte hain to Notes wait karta hai ya warn karta hai taaki kuch double record ya miss na ho. Video freeze ya lambi silence par bhi yeh auto-pause hota hai, break skip karna support karta hai, aur adhoori session ko baad mein continue karne deta hai. Timestamps video ki apni timeline se match karte hain.',
           },
         ],
         companionNotePrefix: 'Notes chahiye? Apna transcript paste karein:',
@@ -814,7 +895,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           },
           {
             heading: '2. Saved Transcripts Mein Local Storage',
-            body: 'Aapka transcript sirf aapke browser mein (localStorage aur IndexedDB) save hota hai. Failed chunk ki audio retry ke liye temporarily aapke device par rakhi ja sakti hai, aur transcript complete hone ke baad hata di jaati hai.',
+            body: 'Aapka transcript sirf aapke browser mein (localStorage aur IndexedDB) save hota hai. Jo parts transcribe nahi ho paaye unki audio temporarily aapke device par rakhi jaati hai jab tak wo transcribe na ho jayein.',
           },
           {
             heading: '3. API Key Sirf chrome.storage.local Mein',
@@ -917,6 +998,21 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
             question: 'Kya Notes mobile par kaam karta hai?',
             answer:
               'Recording ke liye computer par Chrome zaroori hai. Phone aur tablet par aap yeh website khol kar apne transcripts padh sakte hain, lekin extension install nahi kar sakte.',
+          },
+          {
+            question: 'Video pause, freeze hone ya teacher ke chup hone par kya hota hai?',
+            answer:
+              'Video pause, buffer/freeze hone ya lagataar 30 seconds silence rehne par Notes automatically recording pause kar deta hai, aur audio ya playback wapas aate hi turant resume kar deta hai. Har miss hua hissa reason ke saath [NOT RECORDED] ke roop mein transcript mein mark hota hai.',
+          },
+          {
+            question: 'Agar class ke beech mein meri Gemini limit poori ho jaye to kya hoga?',
+            answer:
+              'Recording chalti rehti hai aur tayyar audio parts kho jaane ki bajay temporarily aapke browser mein save ho jaate hain. Notes har 5 minute mein automatically retry karta hai, aur limit reset hone par aap popup kholkar Retry now ya saved timestamp se Continue kar sakte hain.',
+          },
+          {
+            question: 'Break kaise skip karein?',
+            answer:
+              'Class break ke dauran floating widget par Skip Break dabayein. Recording bina 60-second forward warning ke pause ho jaati hai, break ko [NOT RECORDED: break skipped] ke roop mein mark karti hai, aur skip karke play karte hi automatically resume ho jaati hai.',
           },
         ],
       },

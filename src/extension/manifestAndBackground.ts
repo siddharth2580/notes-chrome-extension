@@ -65,6 +65,15 @@ const DEFAULT_STATE = {
   notesLanguage: 'hinglish',
   chunksProcessed: 0,
   failedChunksCount: 0,
+  pendingChunksCount: 0,
+  apiIssueErrorKind: '',
+  recordedRanges: [],
+  gaps: [],
+  recordingEvents: [],
+  lastRecordedTime: 0,
+  sessionStatus: 'complete',
+  continueRecordId: '',
+  continueFromSec: 0,
   progressText: '',
   bannerMessage: '',
   error: ''
@@ -643,6 +652,7 @@ async function triggerPauseRecording(source, reasonText, videoMeta = {}) {
       await chrome.runtime.sendMessage({
         target: 'offscreen',
         type: 'OFFSCREEN_PAUSE',
+        pauseSource: source,
         recordedUntil: nextRecordedUntil,
         currentVideoTime: resolvedVideoTime,
         playbackRate: metrics.playbackRate,
@@ -798,7 +808,14 @@ async function triggerStopRecording(reasonText, options = {}) {
       currentVideoTime: resolvedVideoTime,
       playbackRate: metrics.playbackRate,
       videoDuration: resolvedDuration,
-      stopReason
+      stopReason,
+      recordedRanges: Array.isArray(options.recordedRanges)
+        ? options.recordedRanges
+        : state.recordedRanges || [],
+      gaps: Array.isArray(options.gaps) ? options.gaps : state.gaps || [],
+      recordingEvents: Array.isArray(options.recordingEvents)
+        ? options.recordingEvents
+        : state.recordingEvents || []
     })
     .catch(async (err) => {
       stopKeepAlivePing();
@@ -881,23 +898,96 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case 'GET_STATE': {
           const state = await getRecordingState();
           const { settings, apiKey } = await getSettingsAndKey();
-          const { latestNotes, sessionTranscripts } = await chrome.storage.local.get([
-            'latestNotes',
-            'sessionTranscripts'
-          ]);
-          const failedSessions =
-            sessionTranscripts && typeof sessionTranscripts === 'object'
-              ? Object.values(sessionTranscripts).filter(
-                  (rec) => rec && Array.isArray(rec.failedChunks) && rec.failedChunks.length > 0
-                )
-              : [];
+          const { latestNotes, sessionTranscripts, notesHistory, pendingPartsMap } =
+            await chrome.storage.local.get([
+              'latestNotes',
+              'sessionTranscripts',
+              'notesHistory',
+              'pendingPartsMap'
+            ]);
+          const historyArr = Array.isArray(notesHistory) ? notesHistory : [];
+          const historyIds = new Set(historyArr.map((r) => r && r.id).filter(Boolean));
+          const pendingMapObj =
+            pendingPartsMap && typeof pendingPartsMap === 'object' ? pendingPartsMap : {};
+          const sessionMapObj =
+            sessionTranscripts && typeof sessionTranscripts === 'object' ? sessionTranscripts : {};
+          const failedSessions = Object.values(sessionMapObj).filter(
+            (rec) =>
+              rec &&
+              ((Array.isArray(rec.failedChunks) && rec.failedChunks.length > 0) ||
+                (Array.isArray(rec.pendingChunks) && rec.pendingChunks.length > 0))
+          );
+
+          // Collect pending parts list for popup D4
+          const pendingSessions = [];
+          for (const [sid, info] of Object.entries(pendingMapObj)) {
+            if (info && Array.isArray(info.pendingChunks) && info.pendingChunks.length > 0) {
+              pendingSessions.push({
+                sessionId: sid,
+                recordId: info.recordId || '',
+                title: info.title || 'Recorded Lecture',
+                pendingChunks: info.pendingChunks,
+                errorKind: info.errorKind || '',
+                error: info.error || '',
+                lastRecordedTime: Number(info.lastRecordedTime) || 0
+              });
+            }
+          }
+          if (!pendingSessions.length) {
+            for (const rec of failedSessions) {
+              const pList =
+                Array.isArray(rec.pendingChunks) && rec.pendingChunks.length > 0
+                  ? rec.pendingChunks
+                  : rec.failedChunks || [];
+              if (pList.length > 0) {
+                pendingSessions.push({
+                  sessionId: rec.sessionId || '',
+                  recordId: rec.id || '',
+                  title: rec.title || rec.tabTitle || 'Recorded Lecture',
+                  pendingChunks: pList,
+                  errorKind: rec.errorKind || '',
+                  error: (pList[0] && pList[0].error) || '',
+                  lastRecordedTime: Number(rec.lastRecordedTime) || 0
+                });
+              }
+            }
+          }
+
+          // D5: Find latest incomplete session whose transcript still exists (so deleted transcripts create new)
+          const continueCandidate =
+            historyArr.find(
+              (rec) =>
+                rec &&
+                rec.status === 'incomplete' &&
+                historyIds.has(rec.id) &&
+                (Number(rec.lastRecordedTime) > 0 || Number(rec.durationSeconds) > 0)
+            ) || null;
+
           sendResponse({
             ok: true,
             state,
             settings,
             apiKey,
             hasNotes: Boolean(latestNotes),
-            failedSessionsCount: failedSessions.length
+            failedSessionsCount: failedSessions.length,
+            pendingSessions,
+            continueSession: continueCandidate
+              ? {
+                  id: continueCandidate.id,
+                  sessionId: continueCandidate.sessionId || '',
+                  title: continueCandidate.title || continueCandidate.tabTitle || 'Recorded Lecture',
+                  continueFromSec: Math.round(
+                    Number(continueCandidate.lastRecordedTime) ||
+                      Number(continueCandidate.continueFromSec) ||
+                      Number(continueCandidate.durationSeconds) ||
+                      0
+                  ),
+                  pendingCount: Array.isArray(continueCandidate.pendingChunks)
+                    ? continueCandidate.pendingChunks.length
+                    : 0,
+                  errorKind: continueCandidate.errorKind || ''
+                }
+              : null
           });
           return;
         }
@@ -1034,11 +1124,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             notesSettings: { ...settings, uiLanguage, notesLanguage }
           });
 
-          const sessionId = \`session-\${Date.now()}\`;
+          // D5: If continuing a previous session, verify the transcript still exists; if deleted, start fresh
+          let appendRecord = null;
+          if (message.continueRecordId || message.continueSessionId) {
+            const storedPrev = await chrome.storage.local.get([
+              'notesHistory',
+              'sessionTranscripts'
+            ]);
+            const historyArr = Array.isArray(storedPrev.notesHistory)
+              ? storedPrev.notesHistory
+              : [];
+            const sessMap =
+              storedPrev.sessionTranscripts && typeof storedPrev.sessionTranscripts === 'object'
+                ? storedPrev.sessionTranscripts
+                : {};
+            appendRecord =
+              (message.continueRecordId &&
+                historyArr.find((r) => r && r.id === message.continueRecordId)) ||
+              (message.continueSessionId && sessMap[message.continueSessionId]) ||
+              null;
+          }
+
+          const sessionId =
+            (appendRecord && appendRecord.sessionId) || \`session-\${Date.now()}\`;
           await ensureOffscreenDocument();
           const streamId = await getTabMediaStreamId(activeTab.id);
           const isMuted = Boolean(activeTab.mutedInfo && activeTab.mutedInfo.muted);
-          const tabTitle = (activeTab.title || 'Online Class').trim();
+          const tabTitle =
+            (appendRecord && (appendRecord.tabTitle || appendRecord.title)) ||
+            (activeTab.title || 'Online Class').trim();
 
           // Acquire tab audio stream immediately while activeTab grant is fresh,
           // but DO NOT start MediaRecorder until the 3s countdown finishes AND video is playing.
@@ -1051,7 +1165,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             tabTitle,
             isMuted,
             apiKey,
-            notesLanguage
+            notesLanguage,
+            appendRecord
           });
 
           if (!startResp || !startResp.ok) {
@@ -1064,6 +1179,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return;
           }
 
+          const initialRecordedUntil = appendRecord
+            ? Number(appendRecord.lastRecordedTime) ||
+              Number(message.continueFromSec) ||
+              0
+            : 0;
+
           const nextState = await setRecordingState({
             ...DEFAULT_STATE,
             isRecording: false,
@@ -1072,8 +1193,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             status: 'countdown',
             uiLanguage,
             countdownSeconds: 3,
-            recordedUntil: 0,
-            currentVideoTime: 0,
+            recordedUntil: initialRecordedUntil,
+            currentVideoTime: initialRecordedUntil,
             forwardRemainingSec: 0,
             elapsedMs: 0,
             lastResumeAt: null,
@@ -1082,8 +1203,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             sessionId: (startResp && startResp.sessionId) || sessionId,
             targetDurationSec,
             notesLanguage,
-            chunksProcessed: 0,
+            chunksProcessed: appendRecord ? Number(appendRecord.chunksCount) || 0 : 0,
             failedChunksCount: 0,
+            pendingChunksCount: 0,
+            apiIssueErrorKind: '',
+            recordedRanges:
+              appendRecord && Array.isArray(appendRecord.recordedRanges)
+                ? appendRecord.recordedRanges
+                : [],
+            gaps:
+              appendRecord && Array.isArray(appendRecord.gaps)
+                ? appendRecord.gaps
+                : [],
+            recordingEvents:
+              appendRecord && Array.isArray(appendRecord.recordingEvents)
+                ? appendRecord.recordingEvents
+                : [],
+            continueRecordId: appendRecord ? appendRecord.id : '',
+            continueFromSec: initialRecordedUntil,
             progressText: 'Recording starts in 3...',
             bannerMessage: ''
           });
@@ -1290,7 +1427,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'PAUSE_RECORDING': {
-          const state = await triggerPauseRecording('manual', 'Paused by user', {
+          const src = message.gapType === 'skipped' ? 'skipped' : 'manual';
+          const state = await triggerPauseRecording(src, 'Paused by user', {
             recordedUntil: message.recordedUntil,
             videoTime: message.videoTime
           });
@@ -1298,7 +1436,148 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
 
+        case 'SKIP_BREAK': {
+          const state = await triggerPauseRecording(
+            'skipped',
+            'Break mode active — recording paused',
+            {
+              recordedUntil: message.recordedUntil,
+              videoTime: message.videoTime
+            }
+          );
+          sendResponse({ ok: true, state });
+          return;
+        }
+
+        case 'TIMELINE_UPDATE': {
+          const current = await getRecordingState();
+          const recordedRanges = Array.isArray(message.recordedRanges)
+            ? message.recordedRanges
+            : current.recordedRanges || [];
+          const gaps = Array.isArray(message.gaps) ? message.gaps : current.gaps || [];
+          const recordingEvents = Array.isArray(message.recordingEvents)
+            ? message.recordingEvents
+            : current.recordingEvents || [];
+          await chrome.storage.local.set({
+            recordingState: {
+              ...current,
+              recordedRanges,
+              gaps,
+              recordingEvents
+            }
+          });
+          chrome.runtime
+            .sendMessage({
+              target: 'offscreen',
+              type: 'OFFSCREEN_UPDATE_TIMELINE',
+              recordedRanges,
+              gaps,
+              recordingEvents
+            })
+            .catch(() => {});
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'SILENCE_EVENT': {
+          const state = await getRecordingState();
+          if (!state.isRecording) {
+            sendResponse({ ok: true });
+            return;
+          }
+          if (message.event === 'silent_start' && !state.isPaused) {
+            await triggerPauseRecording(
+              'silent',
+              'Paused - No speech detected',
+              {
+                recordedUntil: state.recordedUntil,
+                videoTime: message.videoTime
+              }
+            );
+            if (typeof state.tabId === 'number') {
+              await sendToContentTab(state.tabId, {
+                type: 'SILENCE_EVENT',
+                event: 'silent_start',
+                silenceStartVideoTime: message.silenceStartVideoTime,
+                videoTime: message.videoTime
+              });
+            }
+          } else if (message.event === 'silent_end' && state.isPaused && state.pauseSource === 'silent') {
+            await triggerResumeRecording('Speech detected — recording resumed', {
+              recordedUntil: Math.max(state.recordedUntil || 0, Number(message.videoTime) || 0),
+              videoTime: message.videoTime
+            });
+            if (typeof state.tabId === 'number') {
+              await sendToContentTab(state.tabId, {
+                type: 'SILENCE_EVENT',
+                event: 'silent_end',
+                videoTime: message.videoTime
+              });
+            }
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'PENDING_CHUNKS_UPDATED': {
+          const state = await getRecordingState();
+          const pendingList = Array.isArray(message.pendingChunks)
+            ? message.pendingChunks
+            : [];
+          const storedP = await chrome.storage.local.get('pendingPartsMap');
+          const pMap =
+            storedP.pendingPartsMap && typeof storedP.pendingPartsMap === 'object'
+              ? { ...storedP.pendingPartsMap }
+              : {};
+          const sid = message.sessionId || state.sessionId;
+          if (sid) {
+            if (pendingList.length > 0) {
+              pMap[sid] = {
+                sessionId: sid,
+                recordId: message.recordId || pMap[sid]?.recordId || '',
+                title: state.tabTitle || pMap[sid]?.title || 'Recorded Lecture',
+                pendingChunks: pendingList,
+                errorKind: message.errorKind || '',
+                error: message.error || '',
+                lastRecordedTime: state.lastRecordedTime || state.recordedUntil || 0,
+                updatedAt: Date.now()
+              };
+            } else {
+              delete pMap[sid];
+            }
+            await chrome.storage.local.set({ pendingPartsMap: pMap });
+          }
+          if (state.isRecording || state.status === 'processing') {
+            await setRecordingState({
+              pendingChunksCount: pendingList.length,
+              apiIssueErrorKind: pendingList.length > 0 ? message.errorKind || '' : ''
+            });
+          }
+          if (typeof state.tabId === 'number' && pendingList.length > 0) {
+            await sendToContentTab(state.tabId, {
+              type: 'PENDING_CHUNKS_UPDATED',
+              pendingChunks: pendingList,
+              pendingCount: pendingList.length,
+              errorKind: message.errorKind || '',
+              error: message.error || ''
+            });
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
         case 'RESUME_RECORDING': {
+          if (Array.isArray(message.recordedRanges) || Array.isArray(message.gaps)) {
+            chrome.runtime
+              .sendMessage({
+                target: 'offscreen',
+                type: 'OFFSCREEN_UPDATE_TIMELINE',
+                recordedRanges: message.recordedRanges,
+                gaps: message.gaps,
+                recordingEvents: message.recordingEvents
+              })
+              .catch(() => {});
+          }
           const state = await triggerResumeRecording('Recording resumed', {
             recordedUntil: message.recordedUntil,
             videoTime: message.videoTime
@@ -1313,7 +1592,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             {
               stopReason: 'manual',
               savedUpToSec:
-                typeof message.recordedUntil === 'number' ? message.recordedUntil : undefined
+                typeof message.recordedUntil === 'number' ? message.recordedUntil : undefined,
+              recordedRanges: message.recordedRanges,
+              gaps: message.gaps,
+              recordingEvents: message.recordingEvents
             }
           );
           sendResponse(resp);
@@ -1350,9 +1632,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           if (message.event === 'paused') {
             if (!state.isPaused) {
+              const gType =
+                message.gapType === 'frozen' ||
+                message.gapType === 'silent' ||
+                message.gapType === 'skipped'
+                  ? message.gapType
+                  : 'video';
               await triggerPauseRecording(
-                'video',
-                message.reason || 'Paused - Video Stopped',
+                gType,
+                message.reason ||
+                  (gType === 'frozen' ? 'Paused - Video Froze' : 'Paused - Video Stopped'),
                 {
                   recordedUntil: message.recordedUntil,
                   videoTime: message.videoTime
@@ -1430,9 +1719,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               progressText: 'Paused - Video Stopped'
             });
           } else if (message.event === 'resumed') {
+            if (Array.isArray(message.recordedRanges) || Array.isArray(message.gaps)) {
+              chrome.runtime
+                .sendMessage({
+                  target: 'offscreen',
+                  type: 'OFFSCREEN_UPDATE_TIMELINE',
+                  recordedRanges: message.recordedRanges,
+                  gaps: message.gaps,
+                  recordingEvents: message.recordingEvents
+                })
+                .catch(() => {});
+            }
             if (
               state.isPaused &&
               (state.pauseSource === 'video' ||
+                state.pauseSource === 'frozen' ||
+                state.pauseSource === 'silent' ||
+                state.pauseSource === 'skipped' ||
                 state.pauseSource === 'forwarded' ||
                 state.pauseSource === 'rewound')
             ) {
@@ -1479,11 +1782,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
 
+        case 'RETRY_PENDING_PARTS':
         case 'RETRY_FAILED_CHUNKS': {
           const { settings, apiKey } = await getSettingsAndKey();
           if (!apiKey) {
             sendResponse({
               ok: false,
+              errorKind: 'auth',
               error: 'Please verify and save your Google Gemini API key first.'
             });
             return;
@@ -1491,32 +1796,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           const stored = await chrome.storage.local.get([
             'sessionTranscripts',
-            'latestNotes'
+            'notesHistory',
+            'latestNotes',
+            'pendingPartsMap'
           ]);
           const sessionMap =
             stored.sessionTranscripts && typeof stored.sessionTranscripts === 'object'
               ? stored.sessionTranscripts
               : {};
+          const historyArr = Array.isArray(stored.notesHistory) ? stored.notesHistory : [];
+          const pMap =
+            stored.pendingPartsMap && typeof stored.pendingPartsMap === 'object'
+              ? { ...stored.pendingPartsMap }
+              : {};
           const targetSessionId =
             message.sessionId ||
+            Object.keys(pMap)[0] ||
             (stored.latestNotes && stored.latestNotes.sessionId) ||
             Object.keys(sessionMap)[0] ||
             '';
           const existingRecord =
-            (targetSessionId && sessionMap[targetSessionId]) || stored.latestNotes || null;
+            (targetSessionId && sessionMap[targetSessionId]) ||
+            historyArr.find((r) => r && r.sessionId === targetSessionId) ||
+            stored.latestNotes ||
+            null;
 
           await ensureOffscreenDocument();
           startKeepAlivePing();
           await setRecordingState({
             status: 'processing',
-            progressText: 'Retrying failed chunks from local audio backup...',
-            bannerMessage: 'Retrying failed chunks sequentially...'
+            progressText: 'Retrying pending parts from local audio backup...',
+            bannerMessage: 'Retrying pending parts sequentially...'
           });
           await setBadge('...', '#52525b');
 
           const retryResp = await chrome.runtime.sendMessage({
             target: 'offscreen',
-            type: 'OFFSCREEN_RETRY_FAILED',
+            type: 'OFFSCREEN_RETRY_PENDING',
             sessionId: targetSessionId,
             chunkIndex:
               typeof message.chunkIndex === 'number' ? message.chunkIndex : undefined,
@@ -1535,22 +1851,53 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await pushPartialSyncToOpenWebsiteTabs(pendingRecords);
           }
 
-          const remainingFailed =
-            retryResp && Array.isArray(retryResp.failedChunks)
-              ? retryResp.failedChunks.length
-              : 0;
+          const remainingPending =
+            retryResp && Array.isArray(retryResp.pendingChunks)
+              ? retryResp.pendingChunks.length
+              : retryResp && Array.isArray(retryResp.failedChunks)
+                ? retryResp.failedChunks.length
+                : 0;
+
+          if (targetSessionId) {
+            if (remainingPending === 0) {
+              delete pMap[targetSessionId];
+            } else {
+              pMap[targetSessionId] = {
+                ...(pMap[targetSessionId] || {}),
+                sessionId: targetSessionId,
+                recordId:
+                  (retryResp && retryResp.payload && retryResp.payload.id) ||
+                  (existingRecord && existingRecord.id) ||
+                  '',
+                title:
+                  (existingRecord && (existingRecord.title || existingRecord.tabTitle)) ||
+                  'Recorded Lecture',
+                pendingChunks:
+                  (retryResp && retryResp.pendingChunks) ||
+                  (retryResp && retryResp.failedChunks) ||
+                  [],
+                errorKind: (retryResp && retryResp.errorKind) || '',
+                error: (retryResp && retryResp.error) || '',
+                updatedAt: Date.now()
+              };
+            }
+            await chrome.storage.local.set({ pendingPartsMap: pMap });
+          }
 
           await setRecordingState({
             ...DEFAULT_STATE,
+            uiLanguage: settings.uiLanguage || 'en',
             status: 'idle',
-            failedChunksCount: remainingFailed,
+            failedChunksCount: remainingPending,
+            pendingChunksCount: remainingPending,
+            apiIssueErrorKind: remainingPending > 0 ? (retryResp && retryResp.errorKind) || '' : '',
             progressText:
-              remainingFailed === 0
-                ? 'All failed chunks recovered!'
-                : \`\${remainingFailed} chunk(s) still failed — retry available.\`
+              remainingPending === 0
+                ? 'All pending parts recovered!'
+                : \`\${remainingPending} part(s) still waiting — retry available.\`
           });
           await setBadge('', '#000000');
-          if (remainingFailed === 0) {
+          if (remainingPending === 0) {
             await closeOffscreenDocument();
           }
 
@@ -1595,18 +1942,56 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           clearDurationMonitor();
           const state = await getRecordingState();
           const noteRecord = message.payload;
+          const pendingList =
+            noteRecord && Array.isArray(noteRecord.pendingChunks)
+              ? noteRecord.pendingChunks
+              : [];
           const failedCount =
-            noteRecord && Array.isArray(noteRecord.failedChunks)
+            pendingList.length ||
+            (noteRecord && Array.isArray(noteRecord.failedChunks)
               ? noteRecord.failedChunks.length
-              : 0;
+              : 0);
+          const sessionStatus =
+            (noteRecord && noteRecord.status) || (failedCount > 0 ? 'incomplete' : 'complete');
+          const lastRecordedSec =
+            noteRecord && typeof noteRecord.lastRecordedTime === 'number'
+              ? noteRecord.lastRecordedTime
+              : state.savedUpToSec || state.recordedUntil || 0;
 
           const { pendingRecords } = await saveSessionTranscriptRecord(noteRecord);
+
+          // Update pendingPartsMap for popup D4
+          const storedP = await chrome.storage.local.get('pendingPartsMap');
+          const pMap =
+            storedP.pendingPartsMap && typeof storedP.pendingPartsMap === 'object'
+              ? { ...storedP.pendingPartsMap }
+              : {};
+          if (noteRecord && noteRecord.sessionId) {
+            if (pendingList.length > 0 || failedCount > 0) {
+              pMap[noteRecord.sessionId] = {
+                sessionId: noteRecord.sessionId,
+                recordId: noteRecord.id || '',
+                title: noteRecord.title || noteRecord.tabTitle || 'Recorded Lecture',
+                pendingChunks: pendingList.length ? pendingList : noteRecord.failedChunks || [],
+                errorKind: noteRecord.errorKind || '',
+                error: (pendingList[0] && pendingList[0].error) || '',
+                lastRecordedTime: lastRecordedSec,
+                updatedAt: Date.now()
+              };
+            } else {
+              delete pMap[noteRecord.sessionId];
+            }
+            await chrome.storage.local.set({ pendingPartsMap: pMap });
+          }
 
           if (typeof state.tabId === 'number') {
             await sendToContentTab(state.tabId, {
               type: 'RECORDING_FINISHED',
               stopReason: state.stopReason || 'manual',
               savedUpToSec: state.savedUpToSec || state.recordedUntil || 0,
+              lastRecordedTime: lastRecordedSec,
+              sessionStatus,
+              pendingCount: failedCount,
               uiLanguage: state.uiLanguage || 'en'
             });
           }
@@ -1615,17 +2000,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ...DEFAULT_STATE,
             uiLanguage: state.uiLanguage || 'en',
             status: 'idle',
+            sessionStatus,
+            lastRecordedTime: lastRecordedSec,
             failedChunksCount: failedCount,
+            pendingChunksCount: failedCount,
+            apiIssueErrorKind: failedCount > 0 ? (noteRecord && noteRecord.errorKind) || '' : '',
             progressText:
               failedCount > 0
-                ? \`Saved with \${failedCount} failed chunk(s) — retry available.\`
+                ? \`Transcript saved up to \${formatHMS(lastRecordedSec)}. \${failedCount} part(s) are waiting for the API.\`
                 : ''
           });
-          await setBadge('', '#000000');
+          await setBadge(failedCount > 0 ? '!' : '', failedCount > 0 ? '#d97706' : '#000000');
 
-          // Close offscreen document ONLY after every chunk finished & none need immediate retry
-          stopKeepAlivePing();
+          // Close offscreen document ONLY after every chunk finished & none need retry
           if (failedCount === 0) {
+            stopKeepAlivePing();
             await closeOffscreenDocument();
           }
 
