@@ -1,0 +1,6 @@
+{
+  "name": "Notes",
+  "description": "Download the Notes Chrome Extension to record online class tabs in the background and generate structured study notes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1679 @@
+export const MANIFEST_JSON = `{
+  "manifest_version": 3,
+  "name": "Notes",
+  "version": "2.3.0",
+  "description": "Record any online class tab in the background, generate a complete word-for-word verbatim transcript with Google Gemini 2.5 Flash, and auto-sync directly to Saved Transcripts.",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "storage",
+    "activeTab",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["website-bridge.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Notes"
+  }
+}
+`;
+
+export const BACKGROUND_JS = `const OFFSCREEN_DOCUMENT_PATH = 'offscreen.html';
+const KEEP_ALIVE_INTERVAL_MS = 20000; // 20-second keep-alive ping between background.js and offscreen.js
+
+const DEFAULT_SETTINGS = {
+  uiLanguage: 'en',
+  rememberOnDevice: true,
+  notesLanguage: 'hinglish'
+};
+
+const DEFAULT_STATE = {
+  isRecording: false,
+  isPaused: false,
+  pauseSource: null,
+  status: 'idle',
+  uiLanguage: 'en',
+  elapsedMs: 0,
+  lastResumeAt: null,
+  hasStartedCapture: false,
+  countdownSeconds: 0,
+  recordedUntil: 0,
+  currentVideoTime: 0,
+  playbackRate: 1,
+  videoDuration: 0,
+  forwardRemainingSec: 0,
+  stopReason: '',
+  savedUpToSec: 0,
+  tabId: null,
+  tabTitle: '',
+  sessionId: '',
+  targetDurationSec: 0,
+  notesLanguage: 'hinglish',
+  chunksProcessed: 0,
+  failedChunksCount: 0,
+  progressText: '',
+  bannerMessage: '',
+  error: ''
+};
+
+let creatingOffscreenPromise = null;
+let durationCheckTimer = null;
+let keepAliveTimer = null;
+let lastPlaybackRate = 1;
+let lastVideoDuration = 0;
+let lastRateSampleWallAt = 0;
+let lastRateSampleVideoTime = null;
+
+function sanitizePlaybackRate(rate) {
+  const num = Number(rate);
+  if (!Number.isFinite(num) || num <= 0) return 1;
+  return Math.min(8, Math.max(0.1, num));
+}
+
+async function sampleTabVideoMetrics(tabId) {
+  if (typeof tabId !== 'number' || !chrome.scripting || !chrome.scripting.executeScript) {
+    return null;
+  }
+  const probe = () => {
+    try {
+      const videos = Array.from(document.querySelectorAll('video'));
+      if (!videos.length) return null;
+      const playing = videos.filter((v) => !v.paused && !v.ended && v.readyState >= 2);
+      const pool = playing.length ? playing : videos;
+      pool.sort((a, b) => {
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+        return rb.width * rb.height - ra.width * ra.height;
+      });
+      const v = pool[0];
+      if (!v) return null;
+      const rate = Number(v.playbackRate);
+      const cur = Number(v.currentTime);
+      const dur = Number(v.duration);
+      return {
+        playbackRate: Number.isFinite(rate) && rate > 0 ? rate : 1,
+        currentTime: Number.isFinite(cur) && cur >= 0 ? cur : null,
+        duration: Number.isFinite(dur) && dur > 0 ? dur : 0,
+        paused: Boolean(v.paused)
+      };
+    } catch (_) {
+      return null;
+    }
+  };
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: probe
+    });
+    if (Array.isArray(results)) {
+      const candidates = results
+        .map((r) => r && r.result)
+        .filter((m) => m && typeof m.playbackRate === 'number');
+      if (candidates.length > 0) {
+        return candidates.find((c) => !c.paused) || candidates[0];
+      }
+    }
+  } catch (_) {
+    try {
+      const mainResults = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: probe
+      });
+      const res = mainResults && mainResults[0] && mainResults[0].result;
+      if (res && typeof res.playbackRate === 'number') return res;
+    } catch (__) {}
+  }
+  return null;
+}
+
+async function resolveLiveVideoMetrics(tabId, fallbackVideoTime, allowRateInference, explicitRate) {
+  const now = Date.now();
+  const sampled = await sampleTabVideoMetrics(tabId);
+  let rate = sanitizePlaybackRate(lastPlaybackRate);
+  let videoTime =
+    typeof fallbackVideoTime === 'number' && Number.isFinite(fallbackVideoTime) && fallbackVideoTime >= 0
+      ? fallbackVideoTime
+      : null;
+  let videoDuration = lastVideoDuration;
+
+  if (typeof explicitRate === 'number' && Number.isFinite(explicitRate) && explicitRate > 0) {
+    rate = sanitizePlaybackRate(explicitRate);
+  } else if (sampled && typeof sampled.playbackRate === 'number' && sampled.playbackRate > 0) {
+    rate = sanitizePlaybackRate(sampled.playbackRate);
+    if (typeof sampled.currentTime === 'number' && Number.isFinite(sampled.currentTime)) {
+      videoTime = sampled.currentTime;
+    }
+    if (typeof sampled.duration === 'number' && Number.isFinite(sampled.duration) && sampled.duration > 0) {
+      videoDuration = sampled.duration;
+    }
+  } else if (
+    allowRateInference &&
+    videoTime !== null &&
+    lastRateSampleVideoTime !== null &&
+    lastRateSampleWallAt > 0
+  ) {
+    const dtSec = (now - lastRateSampleWallAt) / 1000;
+    const dvSec = videoTime - lastRateSampleVideoTime;
+    if (dtSec >= 0.4 && dvSec > 0) {
+      const inferred = dvSec / dtSec;
+      if (inferred >= 0.25 && inferred <= 4.0) {
+        const stdRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+        const nearest = stdRates.find((r) => Math.abs(inferred - r) <= 0.04);
+        rate = nearest || Math.round(inferred * 100) / 100;
+      }
+    }
+  }
+
+  lastPlaybackRate = rate;
+  lastVideoDuration = videoDuration;
+  if (allowRateInference && videoTime !== null) {
+    lastRateSampleVideoTime = videoTime;
+    lastRateSampleWallAt = now;
+  }
+
+  return { playbackRate: rate, currentVideoTime: videoTime, videoDuration };
+}
+
+function formatHMS(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return [h, m, rem].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+function stopKeepAlivePing() {
+  if (keepAliveTimer) {
+    clearInterval(keepAliveTimer);
+    keepAliveTimer = null;
+  }
+}
+
+function startKeepAlivePing() {
+  stopKeepAlivePing();
+  keepAliveTimer = setInterval(async () => {
+    const state = await getRecordingState();
+    const isActive =
+      state.isRecording ||
+      state.status === 'processing' ||
+      state.status === 'countdown' ||
+      state.status === 'waiting_for_play';
+    if (!isActive) {
+      stopKeepAlivePing();
+      return;
+    }
+    try {
+      if (await hasOffscreenDocument()) {
+        await chrome.runtime.sendMessage({
+          target: 'offscreen',
+          type: 'KEEP_ALIVE_PING',
+          from: 'background',
+          timestamp: Date.now()
+        });
+      }
+    } catch (_) {}
+  }, KEEP_ALIVE_INTERVAL_MS);
+}
+
+async function getPendingWebsiteSync() {
+  const stored = await chrome.storage.local.get('pendingWebsiteSync');
+  return Array.isArray(stored.pendingWebsiteSync)
+    ? stored.pendingWebsiteSync
+    : [];
+}
+
+async function queuePendingWebsiteSync(record) {
+  if (!record || !record.id) return [];
+  const current = await getPendingWebsiteSync();
+  const next = [record, ...current.filter((r) => r && r.id !== record.id)].slice(0, 20);
+  await chrome.storage.local.set({ pendingWebsiteSync: next });
+  return next;
+}
+
+async function ackPendingWebsiteSync(ids) {
+  const idList = Array.isArray(ids) ? ids : ids ? [ids] : [];
+  if (!idList.length) return;
+  const current = await getPendingWebsiteSync();
+  const remaining = current.filter((r) => r && !idList.includes(r.id));
+  await chrome.storage.local.set({ pendingWebsiteSync: remaining });
+}
+
+async function saveSessionTranscriptRecord(noteRecord) {
+  if (!noteRecord || !noteRecord.id) return { history: [], pendingRecords: [] };
+  const stored = await chrome.storage.local.get([
+    'notesHistory',
+    'sessionTranscripts'
+  ]);
+  const history = Array.isArray(stored.notesHistory) ? stored.notesHistory : [];
+  const updatedHistory = [
+    noteRecord,
+    ...history.filter((r) => r && r.id !== noteRecord.id)
+  ].slice(0, 30);
+
+  const sessionMap =
+    stored.sessionTranscripts && typeof stored.sessionTranscripts === 'object'
+      ? { ...stored.sessionTranscripts }
+      : {};
+  if (noteRecord.sessionId) {
+    sessionMap[noteRecord.sessionId] = noteRecord;
+  }
+
+  await chrome.storage.local.set({
+    latestNotes: noteRecord,
+    notesHistory: updatedHistory,
+    sessionTranscripts: sessionMap
+  });
+
+  const pendingRecords = await queuePendingWebsiteSync(noteRecord);
+  return { history: updatedHistory, pendingRecords };
+}
+
+async function pushPartialSyncToOpenWebsiteTabs(pendingRecords) {
+  try {
+    const candidateTabs = await chrome.tabs.query({
+      url: [
+        'http://localhost:*/*',
+        'http://127.0.0.1:*/*',
+        'https://*.vercel.app/*',
+        'https://*.run.app/*',
+        'https://aistudio.google.com/*'
+      ]
+    });
+    for (const tab of candidateTabs) {
+      if (typeof tab.id !== 'number') continue;
+      chrome.tabs
+        .sendMessage(tab.id, {
+          type: 'SYNC_NEW_RECORDING',
+          records: pendingRecords,
+          isPartial: true
+        })
+        .catch(() => {});
+    }
+  } catch (_) {}
+}
+
+async function openOrFocusSavedTranscriptsWebsite(pendingRecords) {
+  const stored = await chrome.storage.local.get([
+    'lastWebsiteUrl',
+    'lastWebsiteOrigin',
+    'lastWebsiteTabId'
+  ]);
+  const savedUrl =
+    typeof stored.lastWebsiteUrl === 'string' ? stored.lastWebsiteUrl : '';
+  const savedOrigin =
+    typeof stored.lastWebsiteOrigin === 'string' ? stored.lastWebsiteOrigin : '';
+  const savedTabId =
+    typeof stored.lastWebsiteTabId === 'number' ? stored.lastWebsiteTabId : null;
+
+  try {
+    const candidateTabs = await chrome.tabs.query({
+      url: [
+        'http://localhost:*/*',
+        'http://127.0.0.1:*/*',
+        'https://*.vercel.app/*',
+        'https://*.run.app/*',
+        'https://aistudio.google.com/*'
+      ]
+    });
+
+    const preferredTab =
+      (savedTabId && candidateTabs.find((t) => t.id === savedTabId)) ||
+      (savedOrigin &&
+        candidateTabs.find((t) => (t.url || '').startsWith(savedOrigin))) ||
+      candidateTabs[0];
+
+    if (preferredTab && typeof preferredTab.id === 'number') {
+      await chrome.tabs.update(preferredTab.id, { active: true });
+      if (typeof preferredTab.windowId === 'number') {
+        await chrome.windows
+          .update(preferredTab.windowId, { focused: true })
+          .catch(() => {});
+      }
+      chrome.tabs
+        .sendMessage(preferredTab.id, {
+          type: 'SYNC_NEW_RECORDING',
+          records: pendingRecords
+        })
+        .catch(() => {});
+      return true;
+    }
+  } catch (_) {}
+
+  const openBase = savedUrl || savedOrigin;
+  if (openBase) {
+    try {
+      const target = new URL(openBase);
+      target.searchParams.set('tab', 'transcripts');
+      await chrome.tabs.create({ url: target.toString() });
+      return true;
+    } catch (_) {
+      const clean = openBase.replace(/\\/$/, '');
+      await chrome.tabs.create({ url: \`\${clean}/?tab=transcripts\` });
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function getSettingsAndKey() {
+  const local = await chrome.storage.local.get(['notesSettings', 'geminiApiKey']);
+  const session = chrome.storage.session
+    ? await chrome.storage.session.get(['sessionGeminiApiKey'])
+    : {};
+  const settings = { ...DEFAULT_SETTINGS, ...(local.notesSettings || {}) };
+  const apiKey = (
+    session.sessionGeminiApiKey ||
+    local.geminiApiKey ||
+    ''
+  ).trim();
+  return { settings, apiKey };
+}
+
+async function saveGeminiConfig({ apiKey, rememberOnDevice }) {
+  const { settings } = await getSettingsAndKey();
+  const nextRemember =
+    typeof rememberOnDevice === 'boolean'
+      ? rememberOnDevice
+      : settings.rememberOnDevice;
+
+  const nextSettings = {
+    ...settings,
+    rememberOnDevice: nextRemember
+  };
+
+  await chrome.storage.local.set({ notesSettings: nextSettings });
+
+  if (typeof apiKey === 'string') {
+    const trimmed = apiKey.trim();
+    if (nextRemember) {
+      await chrome.storage.local.set({ geminiApiKey: trimmed });
+      if (chrome.storage.session) {
+        await chrome.storage.session.remove('sessionGeminiApiKey');
+      }
+    } else {
+      await chrome.storage.local.remove('geminiApiKey');
+      if (chrome.storage.session) {
+        await chrome.storage.session.set({ sessionGeminiApiKey: trimmed });
+      }
+    }
+  }
+
+  return getSettingsAndKey();
+}
+
+async function getRecordingState() {
+  const result = await chrome.storage.local.get('recordingState');
+  return { ...DEFAULT_STATE, ...(result.recordingState || {}) };
+}
+
+async function setRecordingState(patch) {
+  const current = await getRecordingState();
+  const next = { ...current, ...patch };
+  await chrome.storage.local.set({ recordingState: next });
+  notifyContentTab(next);
+  return next;
+}
+
+function getEffectiveElapsedMs(state) {
+  if (!state) return 0;
+  let total = Number(state.elapsedMs) || 0;
+  if (state.isRecording && !state.isPaused && state.lastResumeAt) {
+    total += Math.max(0, Date.now() - state.lastResumeAt);
+  }
+  return total;
+}
+
+function parseDurationToSeconds(rawValue) {
+  if (rawValue === null || rawValue === undefined) return 0;
+  const str = String(rawValue).trim();
+  if (!str) return 0;
+
+  if (str.includes(':')) {
+    const parts = str.split(':').map((part) => part.trim());
+    if (parts.length !== 2 && parts.length !== 3) return NaN;
+    if (!parts.every((part) => /^\\d+$/.test(part))) return NaN;
+    const nums = parts.map((part) => Number(part));
+    if (parts.length === 2) {
+      const [mm, ss] = nums;
+      if (ss >= 60) return NaN;
+      const total = mm * 60 + ss;
+      return total > 0 ? total : NaN;
+    }
+    const [hh, mm, ss] = nums;
+    if (mm >= 60 || ss >= 60) return NaN;
+    const total = hh * 3600 + mm * 60 + ss;
+    return total > 0 ? total : NaN;
+  }
+
+  if (!/^\\d+(\\.\\d+)?$/.test(str)) return NaN;
+  const mins = Number(str);
+  if (!Number.isFinite(mins) || mins <= 0) return NaN;
+  return Math.round(mins * 60);
+}
+
+async function notifyContentTab(state) {
+  if (!state || typeof state.tabId !== 'number') return;
+  try {
+    await chrome.tabs.sendMessage(state.tabId, {
+      target: 'content',
+      type: 'STATE_SYNC',
+      state
+    });
+  } catch (_) {}
+}
+
+async function sendToContentTab(tabId, payload) {
+  if (typeof tabId !== 'number') return;
+  try {
+    await chrome.tabs.sendMessage(tabId, { target: 'content', ...payload });
+  } catch (_) {}
+}
+
+async function hasOffscreenDocument() {
+  if (chrome.runtime.getContexts) {
+    const contexts = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT'],
+      documentUrls: [chrome.runtime.getURL(OFFSCREEN_DOCUMENT_PATH)]
+    });
+    return contexts.length > 0;
+  }
+  return false;
+}
+
+async function ensureOffscreenDocument() {
+  if (await hasOffscreenDocument()) return;
+  if (creatingOffscreenPromise) {
+    await creatingOffscreenPromise;
+    return;
+  }
+  creatingOffscreenPromise = chrome.offscreen.createDocument({
+    url: OFFSCREEN_DOCUMENT_PATH,
+    reasons: ['USER_MEDIA'],
+    justification:
+      'Record active lecture tab audio in the background with 15-minute Gemini chunking.'
+  });
+  try {
+    await creatingOffscreenPromise;
+  } finally {
+    creatingOffscreenPromise = null;
+  }
+}
+
+async function closeOffscreenDocument() {
+  stopKeepAlivePing();
+  try {
+    if (await hasOffscreenDocument()) {
+      await chrome.offscreen.closeDocument();
+    }
+  } catch (_) {}
+}
+
+function getTabMediaStreamId(tabId) {
+  return new Promise((resolve, reject) => {
+    try {
+      const maybePromise = chrome.tabCapture.getMediaStreamId(
+        { targetTabId: tabId },
+        (streamId) => {
+          if (chrome.runtime.lastError) {
+            reject(new Error(chrome.runtime.lastError.message));
+            return;
+          }
+          resolve(streamId);
+        }
+      );
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(resolve, reject);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function setBadge(text, color) {
+  try {
+    await chrome.action.setBadgeText({ text });
+    if (color) {
+      await chrome.action.setBadgeBackgroundColor({ color });
+    }
+  } catch (_) {}
+}
+
+function clearDurationMonitor() {
+  if (durationCheckTimer) {
+    clearInterval(durationCheckTimer);
+    durationCheckTimer = null;
+  }
+}
+
+function startDurationMonitor() {
+  clearDurationMonitor();
+  durationCheckTimer = setInterval(async () => {
+    const state = await getRecordingState();
+    if (!state.isRecording || !state.targetDurationSec) {
+      clearDurationMonitor();
+      return;
+    }
+    // Use video position (recordedUntil) for target duration check; fall back to active elapsed only if no video position exists
+    const positionSec =
+      state.recordedUntil > 0
+        ? Math.floor(state.recordedUntil)
+        : Math.floor(getEffectiveElapsedMs(state) / 1000);
+    if (positionSec >= state.targetDurationSec) {
+      clearDurationMonitor();
+      await triggerStopRecording(
+        'Target lecture length completed. Finalizing last chunk...',
+        { stopReason: 'target_duration', savedUpToSec: state.recordedUntil }
+      );
+    }
+  }, 1500);
+}
+
+async function cancelBeforeCaptureStarts() {
+  clearDurationMonitor();
+  stopKeepAlivePing();
+  const state = await getRecordingState();
+  try {
+    if (await hasOffscreenDocument()) {
+      await chrome.runtime.sendMessage({
+        target: 'offscreen',
+        type: 'OFFSCREEN_CANCEL'
+      });
+    }
+  } catch (_) {}
+
+  await closeOffscreenDocument();
+  await setBadge('', '#000000');
+  const nextState = await setRecordingState({
+    ...DEFAULT_STATE,
+    uiLanguage: state.uiLanguage || 'en',
+    status: 'idle'
+  });
+  return { ok: true, cancelled: true, state: nextState };
+}
+
+async function triggerPauseRecording(source, reasonText, videoMeta = {}) {
+  const state = await getRecordingState();
+  if (!state.isRecording) return state;
+
+  const updatedElapsed = getEffectiveElapsedMs(state);
+  const nextRecordedUntil =
+    typeof videoMeta.recordedUntil === 'number' && Number.isFinite(videoMeta.recordedUntil)
+      ? Math.max(state.recordedUntil || 0, videoMeta.recordedUntil)
+      : state.recordedUntil || 0;
+  const nextVideoTime =
+    typeof videoMeta.videoTime === 'number' && Number.isFinite(videoMeta.videoTime)
+      ? Math.max(0, videoMeta.videoTime)
+      : state.currentVideoTime || 0;
+  const nextForwardRem =
+    source === 'forwarded' && typeof videoMeta.forwardRemainingSec === 'number'
+      ? Math.max(0, Math.round(videoMeta.forwardRemainingSec))
+      : 0;
+
+  const metrics = await resolveLiveVideoMetrics(
+    state.tabId,
+    nextVideoTime,
+    false,
+    videoMeta.playbackRate
+  );
+  const resolvedVideoTime =
+    metrics.currentVideoTime !== null ? metrics.currentVideoTime : nextVideoTime;
+  const resolvedDuration = metrics.videoDuration || state.videoDuration || 0;
+  lastRateSampleVideoTime = null;
+  lastRateSampleWallAt = 0;
+
+  if (!state.isPaused) {
+    try {
+      await chrome.runtime.sendMessage({
+        target: 'offscreen',
+        type: 'OFFSCREEN_PAUSE',
+        recordedUntil: nextRecordedUntil,
+        currentVideoTime: resolvedVideoTime,
+        playbackRate: metrics.playbackRate,
+        videoDuration: resolvedDuration
+      });
+    } catch (_) {}
+  }
+
+  await setBadge('II', '#52525b');
+  return setRecordingState({
+    isPaused: true,
+    pauseSource: source,
+    status: 'paused',
+    elapsedMs: updatedElapsed,
+    lastResumeAt: null,
+    recordedUntil: nextRecordedUntil,
+    currentVideoTime: resolvedVideoTime,
+    playbackRate: metrics.playbackRate,
+    videoDuration: resolvedDuration,
+    forwardRemainingSec: nextForwardRem,
+    progressText:
+      reasonText ||
+      (source === 'video' ? 'Paused - Video Stopped' : 'Recording Paused'),
+    bannerMessage: reasonText || 'Recording paused.'
+  });
+}
+
+async function triggerResumeRecording(reasonText, videoMeta = {}) {
+  const state = await getRecordingState();
+  if (!state.isRecording || !state.isPaused) return state;
+
+  const nextRecordedUntil =
+    typeof videoMeta.recordedUntil === 'number' && Number.isFinite(videoMeta.recordedUntil)
+      ? Math.max(state.recordedUntil || 0, videoMeta.recordedUntil)
+      : state.recordedUntil || 0;
+  const nextVideoTime =
+    typeof videoMeta.videoTime === 'number' && Number.isFinite(videoMeta.videoTime)
+      ? Math.max(0, videoMeta.videoTime)
+      : state.currentVideoTime || 0;
+
+  const metrics = await resolveLiveVideoMetrics(
+    state.tabId,
+    nextVideoTime,
+    false,
+    videoMeta.playbackRate
+  );
+  const resolvedVideoTime =
+    metrics.currentVideoTime !== null ? metrics.currentVideoTime : nextVideoTime;
+  const resolvedDuration = metrics.videoDuration || state.videoDuration || 0;
+  lastRateSampleVideoTime = resolvedVideoTime;
+  lastRateSampleWallAt = Date.now();
+
+  try {
+    await chrome.runtime.sendMessage({
+      target: 'offscreen',
+      type: 'OFFSCREEN_RESUME',
+      recordedUntil: nextRecordedUntil,
+      currentVideoTime: resolvedVideoTime,
+      playbackRate: metrics.playbackRate,
+      videoDuration: resolvedDuration
+    });
+  } catch (_) {}
+
+  await setBadge('REC', '#dc2626');
+  return setRecordingState({
+    isPaused: false,
+    pauseSource: null,
+    status: 'recording',
+    lastResumeAt: Date.now(),
+    recordedUntil: nextRecordedUntil,
+    currentVideoTime: resolvedVideoTime,
+    playbackRate: metrics.playbackRate,
+    videoDuration: resolvedDuration,
+    forwardRemainingSec: 0,
+    progressText: 'Recording lecture audio in background...',
+    bannerMessage: reasonText || 'Recording resumed.'
+  });
+}
+
+async function triggerStopRecording(reasonText, options = {}) {
+  clearDurationMonitor();
+  const state = await getRecordingState();
+  if (state.status === 'processing') {
+    return { ok: true, alreadyStopping: true, state };
+  }
+  if (state.status === 'countdown' || state.status === 'waiting_for_play') {
+    return cancelBeforeCaptureStarts();
+  }
+  if (!state.isRecording) {
+    return { ok: false, error: 'No active recording to stop.' };
+  }
+
+  const totalElapsedMs = getEffectiveElapsedMs(state);
+  const savedUpToSec =
+    typeof options.savedUpToSec === 'number' && Number.isFinite(options.savedUpToSec)
+      ? Math.max(state.recordedUntil || 0, options.savedUpToSec)
+      : state.recordedUntil || 0;
+  const stopReason = options.stopReason || 'manual';
+  const durationSeconds =
+    savedUpToSec > 0
+      ? Math.max(1, Math.round(savedUpToSec))
+      : Math.max(1, Math.round(totalElapsedMs / 1000));
+  const { settings, apiKey } = await getSettingsAndKey();
+  const metrics = await resolveLiveVideoMetrics(
+    state.tabId,
+    state.currentVideoTime || savedUpToSec,
+    false
+  );
+  const resolvedVideoTime =
+    metrics.currentVideoTime !== null ? metrics.currentVideoTime : state.currentVideoTime || savedUpToSec;
+  const resolvedDuration = metrics.videoDuration || state.videoDuration || 0;
+  const recordedVideoEndSec =
+    stopReason === 'forwarded_timeout'
+      ? savedUpToSec
+      : Math.max(savedUpToSec, resolvedVideoTime);
+  lastRateSampleVideoTime = null;
+  lastRateSampleWallAt = 0;
+
+  const nextState = await setRecordingState({
+    isRecording: false,
+    isPaused: false,
+    pauseSource: null,
+    status: 'processing',
+    elapsedMs: totalElapsedMs,
+    lastResumeAt: null,
+    recordedUntil: savedUpToSec,
+    currentVideoTime: resolvedVideoTime,
+    playbackRate: metrics.playbackRate,
+    videoDuration: resolvedDuration,
+    savedUpToSec,
+    stopReason,
+    forwardRemainingSec: 0,
+    progressText: reasonText || 'Finalizing last audio chunk & verbatim transcript...',
+    bannerMessage:
+      reasonText || 'Waiting for final chunk to finish before marking session complete...',
+    error: ''
+  });
+  await setBadge('...', '#52525b');
+
+  // Keep service worker & offscreen document alive while final chunk(s) finish transcribing
+  startKeepAlivePing();
+
+  chrome.runtime
+    .sendMessage({
+      target: 'offscreen',
+      type: 'OFFSCREEN_STOP',
+      apiKey,
+      notesLanguage: state.notesLanguage || settings.notesLanguage || 'hinglish',
+      tabTitle: state.tabTitle || 'Online Class',
+      durationSeconds,
+      recordedUntil: savedUpToSec,
+      recordedVideoEndSec,
+      currentVideoTime: resolvedVideoTime,
+      playbackRate: metrics.playbackRate,
+      videoDuration: resolvedDuration,
+      stopReason
+    })
+    .catch(async (err) => {
+      stopKeepAlivePing();
+      await setRecordingState({
+        isRecording: false,
+        isPaused: false,
+        status: 'error',
+        progressText: '',
+        error:
+          err && err.message ? err.message : 'Lost connection to audio recorder.'
+      });
+      await setBadge('', '#000000');
+    });
+
+  return { ok: true, state: nextState };
+}
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+  if (!changeInfo.mutedInfo) return;
+  const state = await getRecordingState();
+  if (
+    (!state.isRecording &&
+      state.status !== 'countdown' &&
+      state.status !== 'waiting_for_play') ||
+    state.tabId !== tabId
+  ) {
+    return;
+  }
+
+  try {
+    await chrome.runtime.sendMessage({
+      target: 'offscreen',
+      type: 'OFFSCREEN_SET_MUTE',
+      isMuted: Boolean(changeInfo.mutedInfo.muted)
+    });
+  } catch (_) {}
+});
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const state = await getRecordingState();
+  if (state.tabId !== tabId) return;
+  if (state.status === 'countdown' || state.status === 'waiting_for_play') {
+    await cancelBeforeCaptureStarts();
+  } else if (state.isRecording) {
+    await triggerStopRecording('Class tab closed. Saving final chunk & transcript...', {
+      stopReason: 'tab_closed',
+      savedUpToSec: state.recordedUntil
+    });
+  }
+});
+
+// Resume keep-alive automatically if the service worker restarts mid-session
+(async () => {
+  try {
+    const state = await getRecordingState();
+    if (
+      state.isRecording ||
+      state.status === 'processing' ||
+      state.status === 'countdown' ||
+      state.status === 'waiting_for_play'
+    ) {
+      startKeepAlivePing();
+    }
+  } catch (_) {}
+})();
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || message.target === 'offscreen' || message.target === 'content') {
+    return false;
+  }
+
+  (async () => {
+    try {
+      switch (message.type) {
+        case 'KEEP_ALIVE_PING': {
+          sendResponse({ ok: true, alive: true, timestamp: Date.now() });
+          return;
+        }
+
+        case 'GET_STATE': {
+          const state = await getRecordingState();
+          const { settings, apiKey } = await getSettingsAndKey();
+          const { latestNotes, sessionTranscripts } = await chrome.storage.local.get([
+            'latestNotes',
+            'sessionTranscripts'
+          ]);
+          const failedSessions =
+            sessionTranscripts && typeof sessionTranscripts === 'object'
+              ? Object.values(sessionTranscripts).filter(
+                  (rec) => rec && Array.isArray(rec.failedChunks) && rec.failedChunks.length > 0
+                )
+              : [];
+          sendResponse({
+            ok: true,
+            state,
+            settings,
+            apiKey,
+            hasNotes: Boolean(latestNotes),
+            failedSessionsCount: failedSessions.length
+          });
+          return;
+        }
+
+        case 'SAVE_GEMINI_CONFIG': {
+          const updated = await saveGeminiConfig(message);
+          const state = await getRecordingState();
+          if (
+            state.isRecording ||
+            state.status === 'processing' ||
+            state.status === 'countdown' ||
+            state.status === 'waiting_for_play'
+          ) {
+            await setRecordingState({
+              bannerMessage: 'Updated Google Gemini API key.'
+            });
+            chrome.runtime
+              .sendMessage({
+                target: 'offscreen',
+                type: 'OFFSCREEN_UPDATE_API',
+                apiKey: updated.apiKey
+              })
+              .catch(() => {});
+          }
+          sendResponse({ ok: true, ...updated });
+          return;
+        }
+
+        case 'SAVE_PREFS': {
+          const { settings } = await getSettingsAndKey();
+          const nextSettings = {
+            ...settings,
+            uiLanguage: message.uiLanguage || settings.uiLanguage,
+            notesLanguage: message.notesLanguage || settings.notesLanguage
+          };
+          await chrome.storage.local.set({ notesSettings: nextSettings });
+
+          const state = await getRecordingState();
+          const isActive =
+            state.isRecording ||
+            state.status === 'countdown' ||
+            state.status === 'waiting_for_play' ||
+            state.status === 'processing';
+          if (isActive && message.uiLanguage) {
+            await setRecordingState({
+              uiLanguage: message.uiLanguage === 'hi' ? 'hi' : 'en'
+            });
+          }
+
+          sendResponse({ ok: true, settings: nextSettings });
+          return;
+        }
+
+        case 'START_RECORDING': {
+          const current = await getRecordingState();
+          if (
+            current.isRecording ||
+            current.status === 'processing' ||
+            current.status === 'countdown' ||
+            current.status === 'waiting_for_play'
+          ) {
+            sendResponse({
+              ok: false,
+              error: 'A recording or note generation is already in progress.'
+            });
+            return;
+          }
+
+          const { settings, apiKey } = await getSettingsAndKey();
+          if (!apiKey) {
+            sendResponse({
+              ok: false,
+              error: 'Please verify and save your Google Gemini API key first.'
+            });
+            return;
+          }
+
+          const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+          const activeTab = tabs && tabs[0];
+          if (!activeTab || typeof activeTab.id !== 'number') {
+            sendResponse({ ok: false, error: 'No active class tab found.' });
+            return;
+          }
+
+          const url = activeTab.url || '';
+          if (
+            url.startsWith('chrome://') ||
+            url.startsWith('chrome-extension://') ||
+            url.startsWith('edge://') ||
+            url.startsWith('about:')
+          ) {
+            sendResponse({
+              ok: false,
+              error:
+                'Open your online class tab first. Browser internal pages cannot be recorded.'
+            });
+            return;
+          }
+
+          const uiLanguage =
+            message.uiLanguage === 'hi' || message.uiLanguage === 'en'
+              ? message.uiLanguage
+              : settings.uiLanguage === 'hi'
+                ? 'hi'
+                : 'en';
+          const notesLanguage =
+            message.notesLanguage || settings.notesLanguage || 'hinglish';
+          let parsedTargetSec = 0;
+          if (
+            typeof message.targetDurationSec === 'number' &&
+            Number.isFinite(message.targetDurationSec) &&
+            message.targetDurationSec > 0
+          ) {
+            parsedTargetSec = Math.round(message.targetDurationSec);
+          } else if (typeof message.videoLengthInput === 'string' && message.videoLengthInput.trim()) {
+            const parsed = parseDurationToSeconds(message.videoLengthInput);
+            if (Number.isNaN(parsed)) {
+              sendResponse({
+                ok: false,
+                error:
+                  'Invalid video length format. Use MM:SS, HH:MM:SS, or minutes (e.g., 19:59, 03:02:48, or 180).'
+              });
+              return;
+            }
+            parsedTargetSec = parsed;
+          } else if (message.videoLengthMinutes) {
+            const parsed = parseDurationToSeconds(message.videoLengthMinutes);
+            parsedTargetSec = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+          }
+          const targetDurationSec =
+            parsedTargetSec > 0 ? Math.max(10, parsedTargetSec) : 0;
+
+          await chrome.storage.local.set({
+            notesSettings: { ...settings, uiLanguage, notesLanguage }
+          });
+
+          const sessionId = \`session-\${Date.now()}\`;
+          await ensureOffscreenDocument();
+          const streamId = await getTabMediaStreamId(activeTab.id);
+          const isMuted = Boolean(activeTab.mutedInfo && activeTab.mutedInfo.muted);
+          const tabTitle = (activeTab.title || 'Online Class').trim();
+
+          // Acquire tab audio stream immediately while activeTab grant is fresh,
+          // but DO NOT start MediaRecorder until the 3s countdown finishes AND video is playing.
+          const startResp = await chrome.runtime.sendMessage({
+            target: 'offscreen',
+            type: 'OFFSCREEN_START',
+            waitForStart: true,
+            sessionId,
+            streamId,
+            tabTitle,
+            isMuted,
+            apiKey,
+            notesLanguage
+          });
+
+          if (!startResp || !startResp.ok) {
+            await closeOffscreenDocument();
+            sendResponse({
+              ok: false,
+              error:
+                (startResp && startResp.error) || 'Failed to start tab audio capture.'
+            });
+            return;
+          }
+
+          const nextState = await setRecordingState({
+            ...DEFAULT_STATE,
+            isRecording: false,
+            isPaused: false,
+            hasStartedCapture: false,
+            status: 'countdown',
+            uiLanguage,
+            countdownSeconds: 3,
+            recordedUntil: 0,
+            currentVideoTime: 0,
+            forwardRemainingSec: 0,
+            elapsedMs: 0,
+            lastResumeAt: null,
+            tabId: activeTab.id,
+            tabTitle,
+            sessionId: (startResp && startResp.sessionId) || sessionId,
+            targetDurationSec,
+            notesLanguage,
+            chunksProcessed: 0,
+            failedChunksCount: 0,
+            progressText: 'Recording starts in 3...',
+            bannerMessage: ''
+          });
+
+          try {
+            await chrome.scripting.executeScript({
+              target: { tabId: activeTab.id },
+              files: ['content.js']
+            });
+            await sendToContentTab(activeTab.id, {
+              type: 'INIT_WIDGET',
+              state: nextState
+            });
+          } catch (injectErr) {
+            console.warn('Could not inject floating bar:', injectErr);
+          }
+
+          startKeepAlivePing();
+          await setBadge('3', '#52525b');
+          sendResponse({ ok: true, state: nextState });
+          return;
+        }
+
+        case 'COUNTDOWN_TICK': {
+          const state = await getRecordingState();
+          if (state.status !== 'countdown') {
+            sendResponse({ ok: true });
+            return;
+          }
+          const sec = Math.max(0, Math.floor(Number(message.seconds) || 0));
+          if (sec > 0) {
+            await setBadge(String(sec), '#52525b');
+            await setRecordingState({
+              countdownSeconds: sec,
+              progressText: \`Recording starts in \${sec}...\`
+            });
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'WAITING_FOR_PLAY': {
+          const state = await getRecordingState();
+          if (state.status !== 'countdown' && state.status !== 'waiting_for_play') {
+            sendResponse({ ok: true });
+            return;
+          }
+          const videoTime =
+            typeof message.videoTime === 'number' && Number.isFinite(message.videoTime)
+              ? Math.max(0, message.videoTime)
+              : 0;
+          await setBadge('WAIT', '#52525b');
+          const nextState = await setRecordingState({
+            status: 'waiting_for_play',
+            countdownSeconds: 0,
+            isRecording: false,
+            isPaused: false,
+            currentVideoTime: videoTime,
+            progressText: 'Waiting for video to play...'
+          });
+          sendResponse({ ok: true, state: nextState });
+          return;
+        }
+
+        case 'BEGIN_RECORDING': {
+          const state = await getRecordingState();
+          if (state.isRecording || state.status === 'processing') {
+            sendResponse({ ok: true, state });
+            return;
+          }
+          if (state.status !== 'countdown' && state.status !== 'waiting_for_play') {
+            sendResponse({ ok: false, error: 'No pending recording session.' });
+            return;
+          }
+
+          const startPos =
+            typeof message.videoTime === 'number' && Number.isFinite(message.videoTime)
+              ? Math.max(0, message.videoTime)
+              : 0;
+
+          lastPlaybackRate = 1;
+          lastVideoDuration = 0;
+          lastRateSampleVideoTime = null;
+          lastRateSampleWallAt = 0;
+          const metrics = await resolveLiveVideoMetrics(
+            state.tabId,
+            startPos,
+            false,
+            message.playbackRate
+          );
+          const resolvedStartPos =
+            metrics.currentVideoTime !== null ? metrics.currentVideoTime : startPos;
+          lastRateSampleVideoTime = resolvedStartPos;
+          lastRateSampleWallAt = Date.now();
+
+          const beginResp = await chrome.runtime.sendMessage({
+            target: 'offscreen',
+            type: 'OFFSCREEN_BEGIN_RECORDING',
+            recordedUntil: Math.max(startPos, resolvedStartPos),
+            currentVideoTime: resolvedStartPos,
+            playbackRate: metrics.playbackRate,
+            videoDuration: metrics.videoDuration
+          });
+
+          if (!beginResp || !beginResp.ok) {
+            await closeOffscreenDocument();
+            const errState = await setRecordingState({
+              ...DEFAULT_STATE,
+              status: 'error',
+              error:
+                (beginResp && beginResp.error) || 'Failed to begin audio recording.'
+            });
+            await setBadge('', '#000000');
+            sendResponse({ ok: false, error: errState.error });
+            return;
+          }
+
+          const nextState = await setRecordingState({
+            isRecording: true,
+            isPaused: false,
+            pauseSource: null,
+            hasStartedCapture: true,
+            status: 'recording',
+            countdownSeconds: 0,
+            recordedUntil: Math.max(startPos, resolvedStartPos),
+            currentVideoTime: resolvedStartPos,
+            playbackRate: metrics.playbackRate,
+            videoDuration: metrics.videoDuration,
+            forwardRemainingSec: 0,
+            lastResumeAt: Date.now(),
+            progressText: 'Recording lecture audio in background...',
+            bannerMessage: ''
+          });
+
+          if (state.targetDurationSec > 0) {
+            startDurationMonitor();
+          }
+          startKeepAlivePing();
+          await setBadge('REC', '#dc2626');
+          sendResponse({ ok: true, state: nextState });
+          return;
+        }
+
+        case 'CANCEL_BEFORE_START': {
+          const resp = await cancelBeforeCaptureStarts();
+          sendResponse(resp);
+          return;
+        }
+
+        case 'SYNC_VIDEO_TIME': {
+          const state = await getRecordingState();
+          if (!state.isRecording) {
+            sendResponse({ ok: true });
+            return;
+          }
+          const nextRecordedUntil =
+            typeof message.recordedUntil === 'number' && Number.isFinite(message.recordedUntil)
+              ? Math.max(state.recordedUntil || 0, message.recordedUntil)
+              : state.recordedUntil || 0;
+          const nextVideoTime =
+            typeof message.currentVideoTime === 'number' && Number.isFinite(message.currentVideoTime)
+              ? Math.max(0, message.currentVideoTime)
+              : state.currentVideoTime || 0;
+
+          if (typeof state.playbackRate === 'number' && state.playbackRate > 0) {
+            lastPlaybackRate = sanitizePlaybackRate(state.playbackRate);
+          }
+          if (typeof state.videoDuration === 'number' && state.videoDuration > 0) {
+            lastVideoDuration = Math.max(lastVideoDuration, state.videoDuration);
+          }
+          const metrics = await resolveLiveVideoMetrics(
+            state.tabId,
+            nextVideoTime,
+            !state.isPaused,
+            message.playbackRate
+          );
+          const resolvedVideoTime =
+            metrics.currentVideoTime !== null ? metrics.currentVideoTime : nextVideoTime;
+          const resolvedDuration = metrics.videoDuration || state.videoDuration || 0;
+
+          // Update storage without flooding content.js with redundant STATE_SYNC echoes
+          const next = {
+            ...state,
+            recordedUntil: nextRecordedUntil,
+            currentVideoTime: resolvedVideoTime,
+            playbackRate: metrics.playbackRate,
+            videoDuration: resolvedDuration
+          };
+          await chrome.storage.local.set({ recordingState: next });
+
+          chrome.runtime
+            .sendMessage({
+              target: 'offscreen',
+              type: 'OFFSCREEN_SYNC_VIDEO_TIME',
+              recordedUntil: nextRecordedUntil,
+              currentVideoTime: resolvedVideoTime,
+              playbackRate: metrics.playbackRate,
+              videoDuration: resolvedDuration
+            })
+            .catch(() => {});
+
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'PAUSE_RECORDING': {
+          const state = await triggerPauseRecording('manual', 'Paused by user', {
+            recordedUntil: message.recordedUntil,
+            videoTime: message.videoTime
+          });
+          sendResponse({ ok: true, state });
+          return;
+        }
+
+        case 'RESUME_RECORDING': {
+          const state = await triggerResumeRecording('Recording resumed', {
+            recordedUntil: message.recordedUntil,
+            videoTime: message.videoTime
+          });
+          sendResponse({ ok: true, state });
+          return;
+        }
+
+        case 'STOP_RECORDING': {
+          const resp = await triggerStopRecording(
+            'Stopping & processing final chunk...',
+            {
+              stopReason: 'manual',
+              savedUpToSec:
+                typeof message.recordedUntil === 'number' ? message.recordedUntil : undefined
+            }
+          );
+          sendResponse(resp);
+          return;
+        }
+
+        case 'VIDEO_EVENT': {
+          const state = await getRecordingState();
+          if (sender.tab && state.tabId && state.tabId !== sender.tab.id) {
+            sendResponse({ ok: true });
+            return;
+          }
+
+          if (message.event === 'ended') {
+            if (state.status === 'countdown' || state.status === 'waiting_for_play') {
+              await cancelBeforeCaptureStarts();
+            } else if (state.isRecording) {
+              await triggerStopRecording('Video completed. Finalizing last chunk...', {
+                stopReason: 'video_ended',
+                savedUpToSec:
+                  typeof message.recordedUntil === 'number'
+                    ? message.recordedUntil
+                    : state.recordedUntil
+              });
+            }
+            sendResponse({ ok: true });
+            return;
+          }
+
+          if (!state.isRecording) {
+            sendResponse({ ok: true });
+            return;
+          }
+
+          if (message.event === 'paused') {
+            if (!state.isPaused) {
+              await triggerPauseRecording(
+                'video',
+                message.reason || 'Paused - Video Stopped',
+                {
+                  recordedUntil: message.recordedUntil,
+                  videoTime: message.videoTime
+                }
+              );
+            }
+          } else if (message.event === 'forwarded') {
+            const ts = formatHMS(
+              typeof message.recordedUntil === 'number'
+                ? message.recordedUntil
+                : state.recordedUntil
+            );
+            await triggerPauseRecording(
+              'forwarded',
+              \`You skipped forward. Recorded up to [\${ts}]. Please set the video back to [\${ts}] to continue recording.\`,
+              {
+                recordedUntil: message.recordedUntil,
+                videoTime: message.videoTime,
+                forwardRemainingSec: message.remainingSec
+              }
+            );
+          } else if (message.event === 'forwarded_tick') {
+            if (state.isPaused && state.pauseSource === 'forwarded') {
+              const rem = Math.max(0, Math.round(Number(message.remainingSec) || 0));
+              await chrome.storage.local.set({
+                recordingState: {
+                  ...state,
+                  forwardRemainingSec: rem,
+                  currentVideoTime:
+                    typeof message.videoTime === 'number'
+                      ? message.videoTime
+                      : state.currentVideoTime
+                }
+              });
+            }
+          } else if (message.event === 'forwarded_timeout') {
+            const savedSec =
+              typeof message.recordedUntil === 'number'
+                ? Math.max(state.recordedUntil || 0, message.recordedUntil)
+                : state.recordedUntil || 0;
+            const ts = formatHMS(savedSec);
+            await triggerStopRecording(
+              \`Recording stopped. Transcript saved up to [\${ts}].\`,
+              { stopReason: 'forwarded_timeout', savedUpToSec: savedSec }
+            );
+          } else if (message.event === 'rewound') {
+            const ts = formatHMS(
+              typeof message.recordedUntil === 'number'
+                ? message.recordedUntil
+                : state.recordedUntil
+            );
+            await triggerPauseRecording(
+              'rewound',
+              \`You rewound the video. Already recorded up to [\${ts}]. Recording will resume automatically when the video reaches [\${ts}].\`,
+              {
+                recordedUntil: message.recordedUntil,
+                videoTime: message.videoTime
+              }
+            );
+          } else if (message.event === 'resolved_paused') {
+            // User returned video to recordedUntil while video is paused — cancel forward timer and stay paused as video stopped
+            await setRecordingState({
+              isPaused: true,
+              pauseSource: 'video',
+              status: 'paused',
+              forwardRemainingSec: 0,
+              recordedUntil:
+                typeof message.recordedUntil === 'number'
+                  ? Math.max(state.recordedUntil || 0, message.recordedUntil)
+                  : state.recordedUntil || 0,
+              currentVideoTime:
+                typeof message.videoTime === 'number'
+                  ? message.videoTime
+                  : state.currentVideoTime,
+              progressText: 'Paused - Video Stopped'
+            });
+          } else if (message.event === 'resumed') {
+            if (
+              state.isPaused &&
+              (state.pauseSource === 'video' ||
+                state.pauseSource === 'forwarded' ||
+                state.pauseSource === 'rewound')
+            ) {
+              await triggerResumeRecording('Video resumed — recording active', {
+                recordedUntil: message.recordedUntil,
+                videoTime: message.videoTime
+              });
+            }
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'RECORDING_PROGRESS': {
+          const patch = {
+            progressText: message.progressText || 'Processing lecture chunk...',
+            bannerMessage: message.bannerMessage || message.progressText || ''
+          };
+          if (typeof message.chunksProcessed === 'number') {
+            patch.chunksProcessed = message.chunksProcessed;
+          }
+          if (message.status) {
+            patch.status = message.status;
+          }
+          await setRecordingState(patch);
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'CHUNK_TRANSCRIPT_PROGRESS': {
+          // Immediately save partial transcript under sessionId & push progressively to Saved Transcripts
+          const partialRecord = message.payload;
+          if (partialRecord && partialRecord.id) {
+            const { pendingRecords } = await saveSessionTranscriptRecord(partialRecord);
+            await pushPartialSyncToOpenWebsiteTabs(pendingRecords);
+            await setRecordingState({
+              chunksProcessed: partialRecord.chunksCount || 0,
+              failedChunksCount: Array.isArray(partialRecord.failedChunks)
+                ? partialRecord.failedChunks.length
+                : 0
+            });
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'RETRY_FAILED_CHUNKS': {
+          const { settings, apiKey } = await getSettingsAndKey();
+          if (!apiKey) {
+            sendResponse({
+              ok: false,
+              error: 'Please verify and save your Google Gemini API key first.'
+            });
+            return;
+          }
+
+          const stored = await chrome.storage.local.get([
+            'sessionTranscripts',
+            'latestNotes'
+          ]);
+          const sessionMap =
+            stored.sessionTranscripts && typeof stored.sessionTranscripts === 'object'
+              ? stored.sessionTranscripts
+              : {};
+          const targetSessionId =
+            message.sessionId ||
+            (stored.latestNotes && stored.latestNotes.sessionId) ||
+            Object.keys(sessionMap)[0] ||
+            '';
+          const existingRecord =
+            (targetSessionId && sessionMap[targetSessionId]) || stored.latestNotes || null;
+
+          await ensureOffscreenDocument();
+          startKeepAlivePing();
+          await setRecordingState({
+            status: 'processing',
+            progressText: 'Retrying failed chunks from local audio backup...',
+            bannerMessage: 'Retrying failed chunks sequentially...'
+          });
+          await setBadge('...', '#52525b');
+
+          const retryResp = await chrome.runtime.sendMessage({
+            target: 'offscreen',
+            type: 'OFFSCREEN_RETRY_FAILED',
+            sessionId: targetSessionId,
+            chunkIndex:
+              typeof message.chunkIndex === 'number' ? message.chunkIndex : undefined,
+            apiKey,
+            notesLanguage:
+              (existingRecord && existingRecord.language) ||
+              settings.notesLanguage ||
+              'hinglish',
+            tabTitle:
+              (existingRecord && existingRecord.tabTitle) || 'Online Class',
+            existingRecord
+          });
+
+          if (retryResp && retryResp.ok && retryResp.payload) {
+            const { pendingRecords } = await saveSessionTranscriptRecord(retryResp.payload);
+            await pushPartialSyncToOpenWebsiteTabs(pendingRecords);
+          }
+
+          const remainingFailed =
+            retryResp && Array.isArray(retryResp.failedChunks)
+              ? retryResp.failedChunks.length
+              : 0;
+
+          await setRecordingState({
+            ...DEFAULT_STATE,
+            status: 'idle',
+            failedChunksCount: remainingFailed,
+            progressText:
+              remainingFailed === 0
+                ? 'All failed chunks recovered!'
+                : \`\${remainingFailed} chunk(s) still failed — retry available.\`
+          });
+          await setBadge('', '#000000');
+          if (remainingFailed === 0) {
+            await closeOffscreenDocument();
+          }
+
+          sendResponse(retryResp || { ok: false, error: 'Retry did not complete.' });
+          return;
+        }
+
+        case 'REGISTER_WEBSITE_TAB': {
+          const patch = {};
+          if (typeof message.origin === 'string' && message.origin.startsWith('http')) {
+            patch.lastWebsiteOrigin = message.origin;
+          }
+          if (typeof message.url === 'string' && message.url.startsWith('http')) {
+            patch.lastWebsiteUrl = message.url;
+          }
+          if (sender && sender.tab && typeof sender.tab.id === 'number') {
+            patch.lastWebsiteTabId = sender.tab.id;
+            if (typeof sender.tab.url === 'string' && sender.tab.url.startsWith('http')) {
+              patch.lastWebsiteUrl = sender.tab.url;
+            }
+          }
+          if (Object.keys(patch).length > 0) {
+            await chrome.storage.local.set(patch);
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'GET_PENDING_WEBSITE_SYNC': {
+          const records = await getPendingWebsiteSync();
+          sendResponse({ ok: true, records });
+          return;
+        }
+
+        case 'ACK_WEBSITE_SYNC': {
+          await ackPendingWebsiteSync(message.ids || message.id);
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'NOTES_READY': {
+          clearDurationMonitor();
+          const state = await getRecordingState();
+          const noteRecord = message.payload;
+          const failedCount =
+            noteRecord && Array.isArray(noteRecord.failedChunks)
+              ? noteRecord.failedChunks.length
+              : 0;
+
+          const { pendingRecords } = await saveSessionTranscriptRecord(noteRecord);
+
+          if (typeof state.tabId === 'number') {
+            await sendToContentTab(state.tabId, {
+              type: 'RECORDING_FINISHED',
+              stopReason: state.stopReason || 'manual',
+              savedUpToSec: state.savedUpToSec || state.recordedUntil || 0,
+              uiLanguage: state.uiLanguage || 'en'
+            });
+          }
+
+          await setRecordingState({
+            ...DEFAULT_STATE,
+            uiLanguage: state.uiLanguage || 'en',
+            status: 'idle',
+            failedChunksCount: failedCount,
+            progressText:
+              failedCount > 0
+                ? \`Saved with \${failedCount} failed chunk(s) — retry available.\`
+                : ''
+          });
+          await setBadge('', '#000000');
+
+          // Close offscreen document ONLY after every chunk finished & none need immediate retry
+          stopKeepAlivePing();
+          if (failedCount === 0) {
+            await closeOffscreenDocument();
+          }
+
+          const openedWebsite = await openOrFocusSavedTranscriptsWebsite(pendingRecords);
+          if (!openedWebsite) {
+            await chrome.tabs.create({
+              url: chrome.runtime.getURL('notes.html')
+            });
+          }
+
+          sendResponse({ ok: true });
+          return;
+        }
+
+        case 'RECORDING_ERROR': {
+          clearDurationMonitor();
+          stopKeepAlivePing();
+          const state = await getRecordingState();
+          if (typeof state.tabId === 'number') {
+            await sendToContentTab(state.tabId, {
+              type: 'RECORDING_ERROR_ALERT',
+              error: message.error || 'Error while generating notes.'
+            });
+          }
+          await setRecordingState({
+            ...DEFAULT_STATE,
+            uiLanguage: state.uiLanguage || 'en',
+            status: 'error',
+            error:
+              message.error || 'Something went wrong while processing your lecture.'
+          });
+          await setBadge('', '#000000');
+          await closeOffscreenDocument();
+          sendResponse({ ok: true });
+          return;
+        }
+
+        default:
+          sendResponse({ ok: false, error: 'Unknown message type.' });
+      }
+    } catch (err) {
+      sendResponse({
+        ok: false,
+        error: err && err.message ? err.message : 'Unexpected extension error.'
+      });
+    }
+  })();
+
+  return true;
+});
+`;
