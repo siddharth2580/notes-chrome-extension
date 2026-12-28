@@ -4,41 +4,84 @@
 
 **Record any online class tab in the background and get a complete, timestamped transcript.**
 
-[Live Website](https://notes-chrome-extension.vercel.app/) · [HinglishTube](https://hinglishtube.vercel.app/)
+[Live Website](https://notes-chrome-extension.vercel.app/) · [HinglishTube](https://hinglishtube.vercel.app/) · [Report an Issue](../../issues)
 
-A product of Siddharth Productions.
+![Chrome](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)
+![Gemini](https://img.shields.io/badge/Powered%20by-Google%20Gemini-8E75B2)
+![Local First](https://img.shields.io/badge/Storage-Local--first-111111)
+![License](https://img.shields.io/badge/License-All%20rights%20reserved-lightgrey)
+
+A product of **Siddharth Productions**
 
 </div>
 
 ---
 
+## Table of Contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [Smart Recording Engine](#smart-recording-engine)
+- [How It Works](#how-it-works)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Handling API Limits](#handling-api-limits)
+- [Privacy](#privacy)
+- [Tech Stack](#tech-stack)
+- [Limitations](#limitations)
+- [Responsible Use](#responsible-use)
+- [Development](#development)
+- [Connect](#connect)
+- [License](#license)
+
+---
+
 ## Overview
 
-Notes is a Chrome extension (Manifest V3) with a website. It captures the audio of a class tab, transcribes it with Google Gemini using your own API key, and saves the transcript in your browser.
+Notes is a Chrome extension (Manifest V3) with a companion website. It captures the audio of a class tab, transcribes it with Google Gemini using **your own API key**, and saves the transcript in your browser.
 
 It was built for online courses and LMS platforms that do not provide transcripts.
 
-Notes creates **transcripts only**. To turn a transcript into structured study notes, paste it into [HinglishTube](https://hinglishtube.vercel.app/) (Long video mode).
+> Notes creates **transcripts only**. To turn a transcript into structured study notes, paste it into [HinglishTube](https://hinglishtube.vercel.app/) (Long video mode).
 
 ## Features
 
-- **Background recording:** keeps recording while the tab is muted or you work in other tabs.
-- **Video-synced recording:** starts with a 3-second countdown, pauses when the video pauses or buffers, and resumes when it plays.
-- **Rewind and skip handling:** if you rewind, Notes waits and resumes automatically when the video passes the already-recorded point. If you skip ahead, you get 60 seconds to go back, otherwise recording stops and the transcript so far is saved.
-- **Auto-stop:** stops when the video ends or the set duration is reached.
-- **Long lecture support:** audio is processed in 15-minute chunks, with progress saved after every chunk, retry and model fallback on API errors (503/429).
-- **Video-time timestamps:** timestamps follow the video's timeline, even at 1.5x speed.
-- **Transcript language:** Hinglish (as spoken) or English (AI translation).
-- **Saved Transcripts:** searchable reader in the website, copy full transcript, optional .txt download.
-- **No automatic downloads.**
-- **Bilingual UI:** EN | HI toggle in the website and extension popup.
+| Feature | Description |
+|---|---|
+| **Background recording** | Keeps recording while the tab is muted or you work in other tabs |
+| **Video-synced start** | 3-second countdown; recording follows the video |
+| **Smart pause and resume** | Pauses for video pause, freeze, ads and silence; resumes automatically |
+| **Skip Break** | Jump ahead during a break without stopping the session |
+| **Auto-stop** | Stops when the video ends or the set duration is reached |
+| **Long lecture support** | 15-minute chunks, progress saved after every chunk |
+| **Video-time timestamps** | Timestamps follow the video timeline, even at 1.5x speed |
+| **Transcript language** | Hinglish (as spoken) or English (AI translation) |
+| **Saved Transcripts** | Searchable reader, copy full transcript, optional .txt download |
+| **No automatic downloads** | Nothing is saved to your Downloads folder unless you choose |
+| **Bilingual UI** | EN / HI toggle in the website and extension popup |
 
-## How it works
+## Smart Recording Engine
+
+Notes keeps one continuous transcript per session and never stops by itself during a class.
+
+- **Video paused, frozen or ad playing:** recording pauses and resumes when playback continues.
+- **Teacher silent for 20 seconds** (questions, breaks): recording pauses; it resumes when speech returns. A rolling 5-second buffer keeps the first words after a break from being cut.
+- **Skip Break:** click it, move the video forward, and recording resumes from the new position.
+- **Rewind:** already recorded parts are not recorded twice; recording resumes when the video passes the last recorded point.
+- **Gaps are marked** in the transcript with time range and reason:
+
+```text
+[01:30:05] [NOT RECORDED 01:30:05 - 01:46:00: no speech / break]
+```
+
+- Silent recordings with no speech are not saved as transcripts.
+
+## How It Works
 
 1. The extension captures tab audio with Chrome's `tabCapture` API and records it in an offscreen document.
-2. A content script follows the page's `<video>` element (play, pause, seek, ended).
-3. Audio is split into 15-minute chunks and sent, one at a time, to the Gemini API with your key.
-4. The merged transcript is synced to the website's Saved Transcripts (stored in your browser).
+2. A content script follows the page's `<video>` element (play, pause, seek, ended) and shows a floating control bar.
+3. Audio is split into 15-minute chunks and sent one at a time to the Gemini API with your key (retry and model fallback on 429/503).
+4. The merged transcript is synced to the website's Saved Transcripts, stored in your browser.
 
 ## Installation
 
@@ -49,38 +92,49 @@ Notes creates **transcripts only**. To turn a transcript into structured study n
 
 ## Usage
 
-1. Open your class video and set the playback speed (1.5x recommended for clear speech; use 1x or 1.25x for fast speakers or technical content).
+1. Open your class video and set the playback speed (1.5x for clear speech; 1x or 1.25x for fast speakers or technical content).
 2. Check the auto-detected video length, choose the transcript language, and click **Start Recording**.
-3. Keep the class tab open and your computer awake.
+3. Keep the class tab open and your computer awake (turn off sleep).
 4. When the video ends, the transcript appears in **Saved Transcripts**.
 5. Click **Copy Full Transcript**, or **Copy & Open HinglishTube** to generate notes.
 
+## Handling API Limits
+
+Recording does not depend on Gemini being available.
+
+- Finished audio chunks are stored on your device before being sent.
+- If a chunk fails (quota, provider error), it becomes a **Pending part** and is retried automatically; recording continues.
+- Use **Retry now** in the popup after your limit resets.
+- **Continue from** appends a new recording to the same transcript.
+- A transcript is marked **Incomplete** only while real pending parts exist.
+
 ## Privacy
 
-- Local-first: your API key and saved transcripts stay in your browser (`chrome.storage.local`, localStorage, IndexedDB).
+- **Local-first:** your API key and saved transcripts stay in your browser (`chrome.storage.local`, localStorage, IndexedDB).
 - Audio is sent directly from your browser to Google's Gemini API using your own key. It never passes through a Siddharth Productions server.
+- Audio of parts that could not be transcribed is kept temporarily on your device and deleted after transcription or when cleared.
 - Google processes audio under its Gemini API terms, which can differ between free and paid plans.
 - No accounts, analytics or tracking.
 
-## Tech stack
+## Tech Stack
 
-React, TypeScript, Vite, Tailwind CSS, JSZip, Chrome Extension (Manifest V3), Google Gemini API. Website hosted on Vercel.
+React · TypeScript · Vite · Tailwind CSS · JSZip · Chrome Extension (Manifest V3) · Google Gemini API · Hosted on Vercel
 
 ## Limitations
 
-- Works on Chrome for desktop only. Mobile Chrome does not support extensions.
+- Chrome on desktop only. Mobile Chrome does not support extensions.
 - Live streams are not supported.
 - Some LMS players use DRM and may block audio capture. Test a few minutes first.
-- Transcripts are AI-generated and not guaranteed to be perfect. Review names, technical terms and fast speech.
+- Transcripts are AI-generated and not guaranteed to be perfect. Review names, technical terms, numbers and fast speech.
 - English mode is an AI translation and may differ from the exact spoken words.
 - Keep the class tab open and the computer awake during recording.
-- Gemini free-tier quotas apply to your own API key.
+- Your Gemini quotas and charges apply.
 
-## Responsible use
+## Responsible Use
 
 Use Notes only for personal study of content you are authorized to access. Do not share or resell recorded or transcribed course material.
 
-## Run locally
+## Development
 
 ```bash
 npm install
@@ -91,11 +145,7 @@ Never commit API keys or `.env` files.
 
 ## Connect
 
-- Instagram: https://www.instagram.com/thesiddharth.in/
-- Reddit: https://www.reddit.com/user/siddharthsharma01/
-- Threads: https://www.threads.com/@thesiddharth.in
-- X (Twitter): https://x.com/siddharth_in
-- Website: https://siddharthproduction.vercel.app/
+[Website](https://siddharthproduction.vercel.app/) · [Instagram](https://www.instagram.com/thesiddharth.in/) · [Reddit](https://www.reddit.com/user/siddharthsharma01/) · [Threads](https://www.threads.com/@thesiddharth.in) · [X](https://x.com/siddharth_in)
 
 ## License
 
