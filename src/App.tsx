@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Download, ExternalLink } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Info } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { ExtensionPreview } from './components/ExtensionPreview';
 import { Footer } from './components/Footer';
@@ -69,10 +69,46 @@ export default function App() {
       if (!data || data.source !== 'NOTES_EXTENSION_BRIDGE') return;
 
       if (data.type === 'TRANSCRIPT_SYNCED') {
-        const syncedId = typeof data.id === 'string' ? data.id : undefined;
-        if (Array.isArray(data.records) && data.records.length > 0) {
-          await saveManyTranscripts(data.records);
+        const hasSpokenText = (transcript: unknown): boolean => {
+          const raw = String(transcript ?? '').trim();
+          if (!raw) return false;
+          for (const line of raw.split(/\r?\n/)) {
+            let body = line.trim();
+            if (!body) continue;
+            if (/^TITLE\s*:/i.test(body)) continue;
+            body = body.replace(/^(?:\[\d{1,2}:\d{2}(?::\d{2})?\]\s*)+/, '').trim();
+            if (!body) continue;
+            if (/^\[NOT\s+RECORDED\b.*\]$/i.test(body)) continue;
+            if (/^\[CHUNK\s+FAILED(?:\s*-\s*RETRY\s+AVAILABLE)?\]$/i.test(body)) continue;
+            if (/^(?:speaker\s*\d+|teacher|host|instructor|student|interviewer|narrator)\s*:?$/i.test(body)) {
+              continue;
+            }
+            if (
+              /^(?:\[\s*(?:music|applause|laughter|laughing|silence|cheering|sound|audio|sfx|noise|singing|instrumental|background\s+music|inaudible|ambient|coughing|sigh|chuckle|gasp|blank_audio|not\s+recorded)\s*\]|\(\s*(?:music|applause|laughter|silence|cheering|noise|singing|instrumental|background\s+music|inaudible|not\s+recorded)\s*\))(?:\s*(?:\[\s*(?:music|applause|laughter|laughing|silence|cheering|sound|audio|sfx|noise|singing|instrumental|background\s+music|inaudible|ambient|coughing|sigh|chuckle|gasp|blank_audio|not\s+recorded)\s*\]|\(\s*(?:music|applause|laughter|silence|cheering|noise|singing|instrumental|background\s+music|inaudible|not\s+recorded)\s*\)))*$/i.test(
+                body,
+              )
+            ) {
+              continue;
+            }
+            return true;
+          }
+          return false;
+        };
+
+        const incomingRecords: SavedTranscriptRecord[] = Array.isArray(data.records)
+          ? data.records.filter(
+              (rec: SavedTranscriptRecord | null | undefined): rec is SavedTranscriptRecord =>
+                Boolean(rec && rec.id && hasSpokenText(rec.transcript)),
+            )
+          : [];
+        if (incomingRecords.length === 0) {
+          return;
         }
+        const syncedId =
+          typeof data.id === 'string' && incomingRecords.some((r) => r.id === data.id)
+            ? data.id
+            : incomingRecords[0].id;
+        await saveManyTranscripts(incomingRecords);
         await refreshTranscripts(syncedId);
         setSyncedNotice(true);
         setActivePage('transcripts');
@@ -406,13 +442,36 @@ export default function App() {
                 ))}
               </ol>
 
-              <p className="mt-6 max-w-3xl text-[16px] leading-[1.65] text-[#a1a1aa]">
-                {t.install.note}
-              </p>
-
-              <p className="mt-4 max-w-3xl rounded-[10px] border border-[#262626] bg-[#141414] px-4 py-3.5 text-[15px] leading-[1.65] text-[#d4d4d8]">
-                {t.install.mobileNotice}
-              </p>
+              <div className="mt-4 flex w-full items-start gap-3 rounded-[12px] border border-[#262626] bg-[#141414] px-[20px] py-[16px]">
+                <Info
+                  className="mt-1 h-4 w-4 shrink-0 text-[#a1a1aa]"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 space-y-1 text-[14.5px] leading-[1.6] text-[#a1a1aa]">
+                  <p className="break-words [overflow-wrap:anywhere]">
+                    {t.install.noteLine1.map((part, idx) =>
+                      part.highlight ? (
+                        <strong key={idx} className="font-medium text-white">
+                          {part.text}
+                        </strong>
+                      ) : (
+                        <span key={idx}>{part.text}</span>
+                      ),
+                    )}
+                  </p>
+                  <p className="break-words [overflow-wrap:anywhere]">
+                    {t.install.noteLine2.map((part, idx) =>
+                      part.highlight ? (
+                        <strong key={idx} className="font-medium text-white">
+                          {part.text}
+                        </strong>
+                      ) : (
+                        <span key={idx}>{part.text}</span>
+                      ),
+                    )}
+                  </p>
+                </div>
+              </div>
             </section>
           </>
         ) : activePage === 'transcripts' ? (

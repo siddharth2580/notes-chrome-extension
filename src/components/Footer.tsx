@@ -98,11 +98,6 @@ const SOCIAL_LINKS = [
     icon: <Globe className="h-4 w-4 shrink-0" aria-hidden="true" />,
   },
   {
-    label: 'HinglishTube',
-    href: HINGLISH_TUBE_URL,
-    icon: <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />,
-  },
-  {
     label: 'Instagram',
     href: 'https://www.instagram.com/thesiddharth.in/',
     icon: <InstagramIcon />,
@@ -132,14 +127,14 @@ export function Footer({
   return (
     <footer className="w-full max-w-full border-t border-[#2e2e2e] bg-[#121212]">
       <div className="w-full max-w-full px-[16px] pt-14 pb-12 md:px-[24px] lg:px-[48px] lg:pt-16">
-        {/* 4-Column Responsive Footer Grid (1 col mobile, 2 col tablet, 4 col desktop) */}
-        <div className="grid grid-cols-1 gap-10 md:grid-cols-2 lg:grid-cols-12 lg:gap-12">
-          {/* Column 1: Brand */}
-          <div className="min-w-0 lg:col-span-5">
+        {/* Responsive Footer Grid: 1 col mobile (<640px), brand + 2x2 tablet (640-1023px), brand + 4 cols desktop (>=1024px) */}
+        <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 sm:gap-x-10 sm:gap-y-8 lg:grid-cols-[minmax(260px,1.4fr)_repeat(4,minmax(130px,1fr))] lg:items-start lg:gap-x-[40px]">
+          {/* Brand block */}
+          <div className="min-w-0 sm:col-span-2 lg:col-span-1 lg:max-w-[380px]">
             <button
               type="button"
               onClick={() => onNavigatePage('home')}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 pr-2 text-left text-lg font-bold tracking-[-0.025em] text-white transition-opacity duration-200 hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className="inline-flex h-7 cursor-pointer items-center gap-2.5 pr-2 text-left text-lg font-bold leading-none tracking-[-0.025em] text-white transition-opacity duration-200 hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
               <span
                 aria-hidden="true"
@@ -159,17 +154,17 @@ export function Footer({
             </p>
           </div>
 
-          {/* Column 2: PRODUCT */}
-          <div className="min-w-0 lg:col-span-2">
-            <h3 className="text-xs font-semibold tracking-[0.14em] text-[#e4e4e7]">
-              {footer.productHeading}
+          {/* Column 1: EXPLORE */}
+          <div className="min-w-0">
+            <h3 className="flex h-7 items-center text-xs font-semibold tracking-[0.14em] text-[#e4e4e7]">
+              {footer.exploreHeading}
             </h3>
-            <ul className="mt-2 flex flex-col text-[15px]">
+            <ul className="mt-3.5 flex flex-col gap-[14px] text-[15px]">
               <li>
                 <button
                   type="button"
                   onClick={() => onNavigatePage('transcripts')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center text-left text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  className="inline-flex cursor-pointer items-center text-left leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 >
                   {footer.links.savedTranscripts}
                 </button>
@@ -178,62 +173,34 @@ export function Footer({
                 <button
                   type="button"
                   onClick={() => onNavigateSection('features')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center text-left text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  className="inline-flex cursor-pointer items-center text-left leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 >
                   {footer.links.features}
                 </button>
               </li>
               <li>
-                <a
-                  href={HINGLISH_TUBE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                >
-                  <span>{footer.links.hinglishTube}</span>
-                </a>
-              </li>
-              <li>
                 <button
                   type="button"
                   onClick={() => onNavigateSection('install-guide')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center text-left text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  className="inline-flex cursor-pointer items-center text-left leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 >
                   {footer.links.installGuide}
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigatePage('about')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center text-left text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                >
-                  {footer.links.about}
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigatePage('faq')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center text-left text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                >
-                  {footer.links.faq}
                 </button>
               </li>
             </ul>
           </div>
 
-          {/* Column 3: LEGAL */}
-          <div className="min-w-0 lg:col-span-2">
-            <h3 className="text-xs font-semibold tracking-[0.14em] text-[#e4e4e7]">
+          {/* Column 2: LEGAL */}
+          <div className="min-w-0">
+            <h3 className="flex h-7 items-center text-xs font-semibold tracking-[0.14em] text-[#e4e4e7]">
               {footer.legalHeading}
             </h3>
-            <ul className="mt-2 flex flex-col text-[15px]">
+            <ul className="mt-3.5 flex flex-col gap-[14px] text-[15px]">
               <li>
                 <button
                   type="button"
                   onClick={() => onNavigatePage('terms')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center text-left text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  className="inline-flex cursor-pointer items-center text-left leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 >
                   {footer.links.terms}
                 </button>
@@ -242,27 +209,68 @@ export function Footer({
                 <button
                   type="button"
                   onClick={() => onNavigatePage('privacy')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center text-left text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  className="inline-flex cursor-pointer items-center text-left leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 >
                   {footer.links.privacy}
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onNavigatePage('about')}
+                  className="inline-flex cursor-pointer items-center text-left leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                >
+                  {footer.links.about}
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onNavigatePage('faq')}
+                  className="inline-flex cursor-pointer items-center text-left leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                >
+                  {footer.links.faq}
                 </button>
               </li>
             </ul>
           </div>
 
+          {/* Column 3: OUR PRODUCTS */}
+          <div className="min-w-0">
+            <h3 className="flex h-7 items-center text-xs font-semibold tracking-[0.14em] text-[#e4e4e7]">
+              {footer.ourProductsHeading}
+            </h3>
+            <ul className="mt-3.5 flex flex-col gap-[14px] text-[15px]">
+              <li>
+                <a
+                  href={HINGLISH_TUBE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                >
+                  <span>{footer.links.hinglishTube}</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
+                </a>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#a1a1aa]">
+                  {footer.ourProductsHinglishTubeDesc}
+                </p>
+              </li>
+            </ul>
+          </div>
+
           {/* Column 4: CONNECT (always visible on all screen sizes) */}
-          <div className="min-w-0 lg:col-span-3">
-            <h3 className="text-xs font-semibold tracking-[0.14em] text-[#e4e4e7]">
+          <div className="min-w-0">
+            <h3 className="flex h-7 items-center text-xs font-semibold tracking-[0.14em] text-[#e4e4e7]">
               {footer.connectHeading}
             </h3>
-            <ul className="mt-2 flex flex-col text-[15px]">
+            <ul className="mt-3.5 flex flex-col gap-[14px] text-[15px]">
               {SOCIAL_LINKS.map((item) => (
                 <li key={item.label}>
                   <a
                     href={item.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-[44px] items-center gap-2.5 text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                    className="inline-flex items-center gap-2.5 leading-snug text-[#e4e4e7] transition-colors duration-200 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                   >
                     {item.icon}
                     <span>{item.label}</span>

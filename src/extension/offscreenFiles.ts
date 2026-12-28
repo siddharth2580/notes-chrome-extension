@@ -33,8 +33,10 @@ const MAX_RETRIES_PER_MODEL = 3;
 const BASE_RETRY_WAIT_MS = 3000;
 const PENDING_RETRY_INTERVAL_MS = 5 * 60 * 1000; // Auto-retry pending chunks every 5 minutes
 const SILENCE_POLL_MS = 100; // Analyse tab audio every 100ms
-const SILENCE_THRESHOLD_MS = 30 * 1000; // 30 continuous seconds of silence pauses recording
+const SILENCE_THRESHOLD_MS = 20 * 1000; // 20 continuous seconds of silence pauses recording
 const SILENCE_RMS_THRESHOLD = 0.0045; // Sensitive threshold so quiet speech is not treated as silence
+const PRE_ROLL_DURATION_SEC = 5; // Rolling 5-second audio buffer kept during silence so words are never cut
+const PRE_ROLL_SAMPLE_RATE = 16000; // 16kHz mono 16-bit PCM WAV (5s = 160KB > 10KB standalone header)
 
 const AUDIO_DB_NAME = 'NotesOffscreenAudioDB';
 const AUDIO_DB_VERSION = 1;
@@ -64,7 +66,14 @@ let silenceBuffer = null;
 let silencePollTimer = null;
 let silenceStartedAtWall = null;
 let silenceStartedVideoTime = 0;
+let silentPausedAtVideoSec = 0;
 let isSilentPaused = false;
+let preRollProcessor = null;
+let preRollSinkGain = null;
+let preRollRing = new Float32Array(PRE_ROLL_SAMPLE_RATE * PRE_ROLL_DURATION_SEC);
+let preRollWriteIdx = 0;
+let preRollFilled = 0;
+let preRollSampleCarry = 0;
 let selectedAudioMimeType = 'audio/webm;codecs=opus';
 
 // Dual-recorder state so every overlapping chunk is a 100% valid standalone WebM file
@@ -180,7 +189,109 @@ function startKeepAlive() {
   }, KEEP_ALIVE_INTERVAL_MS);
 }
 
-// -------------------- Silence Detection (AnalyserNode, 100ms poll, 30s threshold) --------------------
+// -------------------- Silence Detection & Rolling 5s Pre-Roll Buffer --------------------
+
+function resetPreRollBuffer() {
+  preRollWriteIdx = 0;
+  preRollFilled = 0;
+  preRollSampleCarry = 0;
+}
+
+function pushPcmToPreRoll(inputChannel, inputSampleRate) {
+  if (!inputChannel || !inputChannel.length || !Number.isFinite(inputSampleRate) || inputSampleRate <= 0) {
+    return;
+  }
+  const step = inputSampleRate / PRE_ROLL_SAMPLE_RATE;
+  const maxLen = preRollRing.length;
+  let pos = preRollSampleCarry;
+  while (pos < inputChannel.length) {
+    const idx = Math.floor(pos);
+    preRollRing[preRollWriteIdx] = inputChannel[idx];
+    preRollWriteIdx = (preRollWriteIdx + 1) % maxLen;
+    if (preRollFilled < maxLen) preRollFilled += 1;
+    pos += step;
+  }
+  preRollSampleCarry = pos - inputChannel.length;
+}
+
+function encodePcmToWavBlob(samples, sampleRate = PRE_ROLL_SAMPLE_RATE) {
+  const count = samples ? samples.length : 0;
+  const dataBytes = count * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  for (let i = 0; i < count; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i] || 0));
+    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+function extractAndEnqueuePreRoll(resumeVideoSec, gapStartSec) {
+  const availableSec = preRollFilled / PRE_ROLL_SAMPLE_RATE;
+  const maxGapSec = Math.max(0, resumeVideoSec - Math.max(0, gapStartSec));
+  const rate = sanitizePlaybackRate(currentPlaybackRate);
+  const actualPreRollSec = Math.min(
+    PRE_ROLL_DURATION_SEC,
+    availableSec,
+    rate > 0 ? maxGapSec / rate : maxGapSec
+  );
+  const sampleCount = Math.floor(actualPreRollSec * PRE_ROLL_SAMPLE_RATE);
+
+  if (sampleCount <= 0 || actualPreRollSec < MIN_CHUNK_DURATION_SEC) {
+    resetPreRollBuffer();
+    return { preRollSec: 0, gapCloseVideoTime: resumeVideoSec };
+  }
+
+  const maxLen = preRollRing.length;
+  const startRead = (preRollWriteIdx - sampleCount + maxLen) % maxLen;
+  const ordered = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    ordered[i] = preRollRing[(startRead + i) % maxLen];
+  }
+  resetPreRollBuffer();
+
+  const preRollVideoSpan = actualPreRollSec * rate;
+  const gapCloseVideoTime = Math.max(gapStartSec, resumeVideoSec - preRollVideoSpan);
+  const wavBlob = encodePcmToWavBlob(ordered, PRE_ROLL_SAMPLE_RATE);
+
+  if (wavBlob && wavBlob.size > MIN_CHUNK_BLOB_BYTES) {
+    const preRollIdx = nextChunkIndex;
+    nextChunkIndex += 1;
+    enqueueAudioChunk(
+      wavBlob,
+      preRollIdx,
+      Math.floor(gapCloseVideoTime),
+      Math.floor(gapCloseVideoTime),
+      false,
+      gapCloseVideoTime,
+      rate,
+      actualPreRollSec,
+      [wavBlob],
+      true
+    );
+    return { preRollSec: actualPreRollSec, gapCloseVideoTime };
+  }
+
+  return { preRollSec: 0, gapCloseVideoTime: resumeVideoSec };
+}
 
 function stopSilenceDetector() {
   if (silencePollTimer) {
@@ -189,7 +300,9 @@ function stopSilenceDetector() {
   }
   silenceStartedAtWall = null;
   silenceStartedVideoTime = 0;
+  silentPausedAtVideoSec = 0;
   isSilentPaused = false;
+  resetPreRollBuffer();
 }
 
 function resetSilenceWindow() {
@@ -227,13 +340,18 @@ function startSilenceDetector() {
     if (isSilentPaused) {
       if (hasAudio) {
         const resumeVideoSec = estimateCurrentVideoTimeSec();
+        const gapStartSec = silentPausedAtVideoSec || Math.max(0, resumeVideoSec - PRE_ROLL_DURATION_SEC);
+        const { preRollSec, gapCloseVideoTime } = extractAndEnqueuePreRoll(resumeVideoSec, gapStartSec);
         isSilentPaused = false;
+        silentPausedAtVideoSec = 0;
         resetSilenceWindow();
         chrome.runtime
           .sendMessage({
             type: 'SILENCE_EVENT',
             event: 'silent_end',
-            videoTime: resumeVideoSec
+            videoTime: resumeVideoSec,
+            gapCloseVideoTime,
+            preRollSec
           })
           .catch(() => {});
       }
@@ -256,7 +374,9 @@ function startSilenceDetector() {
       const startedAtSec = silenceStartedVideoTime;
       const currentSec = estimateCurrentVideoTimeSec();
       isSilentPaused = true;
+      silentPausedAtVideoSec = startedAtSec;
       silenceStartedAtWall = null;
+      resetPreRollBuffer();
       chrome.runtime
         .sendMessage({
           type: 'SILENCE_EVENT',
@@ -320,8 +440,144 @@ function classifyGeminiError(err, statusCode) {
   return 'unknown';
 }
 
+const REAL_PENDING_ERROR_KINDS = new Set(['quota', 'provider', 'auth', 'network']);
+
+function isRealPendingError(err, statusCode) {
+  if (!err && !statusCode) return false;
+  if (typeof err === 'string' && REAL_PENDING_ERROR_KINDS.has(err)) {
+    return true;
+  }
+  const explicitKind =
+    err && typeof err === 'object' && typeof err.errorKind === 'string'
+      ? err.errorKind
+      : '';
+  if (explicitKind && REAL_PENDING_ERROR_KINDS.has(explicitKind)) {
+    return true;
+  }
+  return REAL_PENDING_ERROR_KINDS.has(classifyGeminiError(err, statusCode));
+}
+
+function isRealPendingEntry(item) {
+  if (!item) return false;
+  if (item.noSpeech || item.status === 'completed (no speech)' || item.status === 'no_speech') {
+    return false;
+  }
+  if (typeof item.errorKind === 'string' && item.errorKind) {
+    return REAL_PENDING_ERROR_KINDS.has(item.errorKind);
+  }
+  return isRealPendingError(item.error || '', item.statusCode || 0);
+}
+
+function isChunkCoveredBySilentOrPausedGap(videoStartSec, videoEndSec, gaps = sessionGaps) {
+  const start = Number(videoStartSec);
+  const end = Number(videoEndSec);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start + 0.5) {
+    return false;
+  }
+  const gapList = Array.isArray(gaps) ? gaps : [];
+  if (!gapList.length) return false;
+  const coveringTypes = new Set(['silent', 'paused', 'frozen', 'ad', 'skipped']);
+  const clipped = [];
+  for (const g of gapList) {
+    if (!g || !coveringTypes.has(g.type)) continue;
+    const gf = Number(g.from);
+    const gt = Number(g.to);
+    if (!Number.isFinite(gf) || !Number.isFinite(gt) || gt <= gf) continue;
+    const lo = Math.max(start, gf);
+    const hi = Math.min(end, gt);
+    if (hi > lo) clipped.push({ from: lo, to: hi });
+  }
+  if (!clipped.length) return false;
+  clipped.sort((a, b) => a.from - b.from);
+  let coveredSec = 0;
+  let curFrom = clipped[0].from;
+  let curTo = clipped[0].to;
+  for (let i = 1; i < clipped.length; i++) {
+    if (clipped[i].from <= curTo + 0.5) {
+      curTo = Math.max(curTo, clipped[i].to);
+    } else {
+      coveredSec += curTo - curFrom;
+      curFrom = clipped[i].from;
+      curTo = clipped[i].to;
+    }
+  }
+  coveredSec += curTo - curFrom;
+  const span = end - start;
+  return coveredSec >= span * 0.95 || span - coveredSec <= 1;
+}
+
+async function measureAudioBlobActivity(blob) {
+  try {
+    if (!blob || !blob.size || typeof blob.arrayBuffer !== 'function') {
+      return { isAlmostSilent: false, skippedCheck: true };
+    }
+    const AudioCtx =
+      typeof AudioContext !== 'undefined'
+        ? AudioContext
+        : typeof webkitAudioContext !== 'undefined'
+          ? webkitAudioContext
+          : null;
+    if (!AudioCtx) {
+      return { isAlmostSilent: false, skippedCheck: true };
+    }
+    const arrayBuf = await blob.arrayBuffer();
+    if (!arrayBuf || !arrayBuf.byteLength) {
+      return { isAlmostSilent: true, overallRms: 0, maxFrameRms: 0, activeFrameRatio: 0 };
+    }
+    const tempCtx = new AudioCtx();
+    try {
+      const decoded = await tempCtx.decodeAudioData(arrayBuf.slice(0));
+      const sampleRate = decoded.sampleRate || 16000;
+      const frameSize = Math.max(1, Math.floor(sampleRate * 0.1));
+      const totalSamples = decoded.length || 0;
+      if (!totalSamples) {
+        return { isAlmostSilent: true, overallRms: 0, maxFrameRms: 0, activeFrameRatio: 0 };
+      }
+      const channels = [];
+      for (let c = 0; c < decoded.numberOfChannels; c++) {
+        channels.push(decoded.getChannelData(c));
+      }
+      let totalSumSq = 0;
+      let maxFrameRms = 0;
+      let activeFrames = 0;
+      let totalFrames = 0;
+      for (let offset = 0; offset < totalSamples; offset += frameSize) {
+        const len = Math.min(frameSize, totalSamples - offset);
+        let frameSumSq = 0;
+        for (let i = 0; i < len; i++) {
+          let mono = 0;
+          for (let c = 0; c < channels.length; c++) {
+            mono += channels[c][offset + i] || 0;
+          }
+          mono /= channels.length;
+          frameSumSq += mono * mono;
+        }
+        totalSumSq += frameSumSq;
+        const frameRms = Math.sqrt(frameSumSq / len);
+        if (frameRms > maxFrameRms) maxFrameRms = frameRms;
+        if (frameRms >= SILENCE_RMS_THRESHOLD) activeFrames += 1;
+        totalFrames += 1;
+      }
+      const overallRms = Math.sqrt(totalSumSq / totalSamples);
+      const activeFrameRatio = totalFrames > 0 ? activeFrames / totalFrames : 0;
+      const isAlmostSilent =
+        (activeFrameRatio < 0.01 && maxFrameRms < SILENCE_RMS_THRESHOLD * 2) ||
+        overallRms < 0.0012;
+      return { isAlmostSilent, overallRms, maxFrameRms, activeFrameRatio };
+    } finally {
+      try {
+        await tempCtx.close();
+      } catch (_) {}
+    }
+  } catch (_) {
+    return { isAlmostSilent: false, skippedCheck: true };
+  }
+}
+
 function getPendingChunksArray() {
-  return Array.from(pendingChunksMap.values()).sort((a, b) => a.chunkIndex - b.chunkIndex);
+  return Array.from(pendingChunksMap.values())
+    .filter(isRealPendingEntry)
+    .sort((a, b) => a.chunkIndex - b.chunkIndex);
 }
 
 function stopPendingRetryTimer() {
@@ -759,10 +1015,28 @@ async function cacheWebmHeaderFromBlob(blob) {
   }
 }
 
+function hasWavMagicBytes(bytes) {
+  return (
+    bytes &&
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && // R
+    bytes[1] === 0x49 && // I
+    bytes[2] === 0x46 && // F
+    bytes[3] === 0x46 && // F
+    bytes[8] === 0x57 && // W
+    bytes[9] === 0x41 && // A
+    bytes[10] === 0x56 && // V
+    bytes[11] === 0x45 // E
+  );
+}
+
 async function checkBlobHasWebmHeader(blob) {
   const head = await readBlobHeadBytes(blob, 16);
   if (!head) return true; // Non-standard Blob mock in tests without slice().arrayBuffer()
-  return hasWebmMagicBytes(head);
+  if (blob && typeof blob.type === 'string' && blob.type.toLowerCase().includes('wav')) {
+    return hasWavMagicBytes(head);
+  }
+  return hasWebmMagicBytes(head) || hasWavMagicBytes(head);
 }
 
 function measureBlobDurationWithAudioEl(blob) {
@@ -951,8 +1225,9 @@ function isNotRecordedMarker(text) {
 function getGapMarkerReason(type) {
   if (type === 'paused') return 'video paused';
   if (type === 'frozen') return 'video froze';
+  if (type === 'ad') return 'ad';
   if (type === 'silent') return 'no speech or break';
-  if (type === 'skipped') return 'break skipped';
+  if (type === 'skipped') return 'skipped';
   return '';
 }
 
@@ -981,10 +1256,10 @@ function buildGapMarkerEntries(gaps) {
   for (const gap of Array.isArray(gaps) ? gaps : []) {
     if (!gap || !gap.type) continue;
     const reason = getGapMarkerReason(gap.type);
-    if (!reason) continue; // rewound-wait is display-only
+    if (!reason) continue; // rewound / rewound-wait is display-only
     const fromSec = Math.max(0, Math.floor(Number(gap.from) || 0));
     const toSec = Math.max(fromSec, Math.floor(Number(gap.to) || 0));
-    if (toSec <= fromSec && gap.type !== 'frozen') continue;
+    if (toSec <= fromSec && gap.type !== 'frozen' && gap.type !== 'ad') continue;
     const fromHMS = formatClockHMS(fromSec);
     const toHMS = formatClockHMS(toSec);
     const text = \`[NOT RECORDED \${fromHMS} - \${toHMS}: \${reason}]\`;
@@ -1056,7 +1331,10 @@ function isSoundEffectOnlyLine(text) {
   const stripped = stripExtraLeadingTimestamps(text).trim();
   if (!stripped) return false;
   if (isFailedChunkMarker(stripped)) return false;
-  return /^(?:\\[\\s*(?:music|applause|laughter|laughing|silence|cheering|sound|audio|sfx|noise|singing|instrumental|background\\s+music|inaudible|ambient|coughing|sigh|chuckle|gasp|blank_audio)\\s*\\]|\\(\\s*(?:music|applause|laughter|silence|cheering|noise|singing|instrumental|background\\s+music|inaudible)\\s*\\))(?:\\s*(?:\\[\\s*(?:music|applause|laughter|laughing|silence|cheering|sound|audio|sfx|noise|singing|instrumental|background\\s+music|inaudible|ambient|coughing|sigh|chuckle|gasp|blank_audio)\\s*\\]|\\(\\s*(?:music|applause|laughter|silence|cheering|noise|singing|instrumental|background\\s+music|inaudible)\\s*\\)))*$/i.test(
+  if (isNotRecordedMarker(stripped) || /^\\[not\\s+recorded\\b.*\\]$/i.test(stripped)) {
+    return true;
+  }
+  return /^(?:\\[\\s*(?:music|applause|laughter|laughing|silence|cheering|sound|audio|sfx|noise|singing|instrumental|background\\s+music|inaudible|ambient|coughing|sigh|chuckle|gasp|blank_audio|not\\s+recorded)\\s*\\]|\\(\\s*(?:music|applause|laughter|silence|cheering|noise|singing|instrumental|background\\s+music|inaudible|not\\s+recorded)\\s*\\))(?:\\s*(?:\\[\\s*(?:music|applause|laughter|laughing|silence|cheering|sound|audio|sfx|noise|singing|instrumental|background\\s+music|inaudible|ambient|coughing|sigh|chuckle|gasp|blank_audio|not\\s+recorded)\\s*\\]|\\(\\s*(?:music|applause|laughter|silence|cheering|noise|singing|instrumental|background\\s+music|inaudible|not\\s+recorded)\\s*\\)))*$/i.test(
     stripped
   );
 }
@@ -1069,7 +1347,15 @@ function validateGeminiChunkOutput(rawText, chunkDurationSec) {
     .trim();
 
   if (!cleanedRaw) {
-    return { valid: false, reason: 'empty response', firstTimestamp: '', lastTimestamp: '', musicOnlyCount: 0, maxTimestampSec: 0 };
+    return {
+      valid: true,
+      noSpeech: true,
+      reason: 'completed (no speech)',
+      firstTimestamp: '',
+      lastTimestamp: '',
+      musicOnlyCount: 0,
+      maxTimestampSec: 0
+    };
   }
 
   const lines = cleanedRaw.split('\\n').map((l) => l.trim()).filter(Boolean);
@@ -1114,7 +1400,10 @@ function validateGeminiChunkOutput(rawText, chunkDurationSec) {
     }
   }
 
-  if (musicOnlyCount > MAX_MUSIC_ONLY_LINES) {
+  if (
+    musicOnlyCount > MAX_MUSIC_ONLY_LINES &&
+    (validSpeechLines > 0 || (maxAllowedSec > 0 && maxTimestampSec > maxAllowedSec))
+  ) {
     return {
       valid: false,
       reason: \`contains \${musicOnlyCount} [MUSIC]-only lines (max \${MAX_MUSIC_ONLY_LINES})\`,
@@ -1138,8 +1427,9 @@ function validateGeminiChunkOutput(rawText, chunkDurationSec) {
 
   if (validSpeechLines === 0) {
     return {
-      valid: false,
-      reason: 'no valid spoken text lines after stripping sound-effect tags',
+      valid: true,
+      noSpeech: true,
+      reason: 'completed (no speech)',
       firstTimestamp,
       lastTimestamp,
       musicOnlyCount,
@@ -1149,6 +1439,7 @@ function validateGeminiChunkOutput(rawText, chunkDurationSec) {
 
   return {
     valid: true,
+    noSpeech: false,
     reason: '',
     firstTimestamp,
     lastTimestamp,
@@ -1399,7 +1690,18 @@ function postProcessEntries(entries, forceHours = false) {
 }
 
 function mergeVerbatimChunks(tabTitle, chunks, maxVideoEndSec) {
-  const sorted = [...chunks].sort((a, b) => a.index - b.index);
+  const sorted = [...chunks].sort((a, b) => {
+    const va =
+      typeof a.videoStartSec === 'number' && Number.isFinite(a.videoStartSec)
+        ? a.videoStartSec
+        : Number(a.audioStartSec) || 0;
+    const vb =
+      typeof b.videoStartSec === 'number' && Number.isFinite(b.videoStartSec)
+        ? b.videoStartSec
+        : Number(b.audioStartSec) || 0;
+    if (va !== vb) return va - vb;
+    return a.index - b.index;
+  });
   let mergedEntries = [];
 
   const resolvedMaxEndSec =
@@ -1482,6 +1784,8 @@ function mergeVerbatimChunks(tabTitle, chunks, maxVideoEndSec) {
 
     if (mergedEntries.length === 0 || i === 0) {
       mergedEntries = [...convertedEntries];
+    } else if (chunk.isPreRoll) {
+      mergedEntries.push(...convertedEntries);
     } else {
       const boundaryVideoSec =
         chunk.index > 0
@@ -1576,7 +1880,8 @@ function mergeVerbatimChunks(tabTitle, chunks, maxVideoEndSec) {
 
 function buildSessionPayload(merged, durationSeconds, isPartial) {
   const pendingList = getPendingChunksArray();
-  const hasPending = pendingList.length > 0 || (merged.failedChunks && merged.failedChunks.length > 0);
+  const realFailedChunks = (merged.failedChunks || []).filter(isRealPendingEntry);
+  const hasPending = pendingList.length > 0 || realFailedChunks.length > 0;
   const resolvedDuration =
     durationSeconds ||
     (recordedUntilSec > 0 ? Math.max(1, Math.round(recordedUntilSec)) : 0) ||
@@ -1604,7 +1909,7 @@ function buildSessionPayload(merged, durationSeconds, isPartial) {
     provider: 'Gemini 2.5 Flash',
     language: activeNotesLanguage === 'english' ? 'english' : 'hinglish',
     chunksCount: Math.max(1, processedChunks.length),
-    failedChunks: merged.failedChunks,
+    failedChunks: realFailedChunks,
     pendingChunks: pendingList,
     status: hasPending ? 'incomplete' : 'complete',
     lastRecordedTime: Math.round(computedLastRecorded),
@@ -1619,10 +1924,35 @@ function buildSessionPayload(merged, durationSeconds, isPartial) {
   };
 }
 
+function hasSpokenTranscriptText(transcript) {
+  const raw = String(transcript || '').trim();
+  if (!raw) return false;
+  const lines = raw.split(/\\r?\\n/);
+  for (const line of lines) {
+    let body = line.trim();
+    if (!body) continue;
+    if (/^TITLE\\s*:/i.test(body)) continue;
+    body = stripExtraLeadingTimestamps(body).trim();
+    if (!body) continue;
+    if (isNotRecordedMarker(body) || /^\\[not\\s+recorded\\b.*\\]$/i.test(body)) continue;
+    if (isFailedChunkMarker(body)) continue;
+    if (isOnlySpeakerLabel(body)) continue;
+    if (isSoundEffectOnlyLine(body)) continue;
+    return true;
+  }
+  return false;
+}
+
 async function persistAndPushPartialProgress(isPartial) {
   if (!processedChunks.length) return null;
   const merged = mergeVerbatimChunks(activeTabTitle, processedChunks);
   const payload = buildSessionPayload(merged, 0, isPartial);
+  const hasSpeech = hasSpokenTranscriptText(payload.transcript);
+  const hasRealPending = Array.isArray(payload.pendingChunks) && payload.pendingChunks.length > 0;
+
+  if (!hasSpeech && !hasRealPending) {
+    return null;
+  }
 
   // If chrome.storage.local is exposed here, save directly under sessionId as well
   try {
@@ -1859,8 +2189,21 @@ async function generateWithRetryAndFallback(apiKey, mediaPart, prompt, chunkNum,
         const validation = validateGeminiChunkOutput(rawText, chunkDurationSec);
         lastValidation = validation;
         if (validation.valid) {
+          if (validation.noSpeech) {
+            return {
+              text: '',
+              noSpeech: true,
+              status: 'completed (no speech)',
+              model,
+              retried: totalAttempts > 1,
+              retryCount: Math.max(0, totalAttempts - 1),
+              firstTimestamp: validation.firstTimestamp,
+              lastTimestamp: validation.lastTimestamp
+            };
+          }
           return {
             text: rawText,
+            noSpeech: false,
             model,
             retried: totalAttempts > 1,
             retryCount: Math.max(0, totalAttempts - 1),
@@ -1950,11 +2293,12 @@ async function processWithGemini(apiKey, audioBlob, prompt, chunkNum, chunkDurat
   try {
     let mediaPart;
     if (audioBlob.size > GEMINI_FILE_THRESHOLD_BYTES) {
+      const ext = mimeType.includes('wav') ? 'wav' : 'webm';
       uploadedFile = await uploadToGeminiFileApi(
         apiKey,
         audioBlob,
         mimeType,
-        \`notes-chunk-\${chunkNum}.webm\`
+        \`notes-chunk-\${chunkNum}.\${ext}\`
       );
       mediaPart = {
         file_data: {
@@ -2003,7 +2347,8 @@ async function processSingleChunk({
   apiKey,
   tabTitle,
   notesLanguage,
-  isFinalChunk = false
+  isFinalChunk = false,
+  isPreRoll = false
 }) {
   const chunkNum = chunkIndex + 1;
   const safeRate = sanitizePlaybackRate(playbackRate);
@@ -2011,6 +2356,63 @@ async function processSingleChunk({
     typeof videoStartSec === 'number' && Number.isFinite(videoStartSec) && videoStartSec >= 0
       ? videoStartSec
       : audioStartSec;
+  const estimatedEndSec = Math.max(
+    safeVideoStart,
+    safeVideoStart + (Number(expectedDurationSec) || 0) * safeRate
+  );
+
+  // Helper to mark a silent / empty / gap-only chunk as completed (no speech)
+  async function completeChunkNoSpeech(reasonLabel, endSecOverride) {
+    const endSec = Math.max(safeVideoStart, Number(endSecOverride) || estimatedEndSec);
+    const chunkResult = {
+      index: chunkIndex,
+      chunkOffsetSec,
+      audioStartSec,
+      videoStartSec: safeVideoStart,
+      videoEndSec: endSec,
+      playbackRate: safeRate,
+      expectedDurationSec: Number(expectedDurationSec) || 0,
+      range: formatMinuteRange(chunkOffsetSec),
+      entries: [],
+      isPreRoll: Boolean(isPreRoll),
+      failed: false,
+      noSpeech: true,
+      status: 'completed (no speech)',
+      error: '',
+      errorKind: ''
+    };
+    const existingIdx = processedChunks.findIndex((c) => c.index === chunkIndex);
+    if (existingIdx >= 0) {
+      processedChunks[existingIdx] = chunkResult;
+    } else {
+      processedChunks.push(chunkResult);
+    }
+    if (endSec > lastRecordedTimeSec) {
+      lastRecordedTimeSec = endSec;
+    }
+    const wasPending = pendingChunksMap.has(chunkIndex);
+    pendingChunksMap.delete(chunkIndex);
+    await deleteRawAudioChunkFromDb(sessionId, chunkIndex);
+    if (wasPending) {
+      emitPendingChunksUpdated('', '');
+    }
+    console.log('[Notes Chunk Debug]', {
+      chunkIndex,
+      status: 'completed (no speech)',
+      reason: reasonLabel || 'no speech'
+    });
+    reportProgress(\`Chunk #\${chunkNum} completed (no speech)\`, {
+      chunksProcessed: processedChunks.filter((c) => !c.failed).length,
+      bannerMessage: \`Chunk #\${chunkNum} completed (no speech).\`
+    });
+    return chunkResult;
+  }
+
+  // If the chunk covers only a silent/paused/frozen/ad/skipped gap, skip the API call
+  if (isChunkCoveredBySilentOrPausedGap(safeVideoStart, estimatedEndSec, sessionGaps)) {
+    return await completeChunkNoSpeech('covered by silent/paused gap', estimatedEndSec);
+  }
+
   await waitInterChunkDelay();
 
   // 1) Validate each chunk blob before sending (size > 10KB, WebM header, duration ±2s)
@@ -2028,6 +2430,10 @@ async function processSingleChunk({
       : blobCheck.expectedDurationSec > 0
         ? blobCheck.expectedDurationSec
         : 0;
+  const chunkVideoEndSec = Math.max(
+    safeVideoStart,
+    safeVideoStart + (blobCheck.expectedDurationSec || chunkDurationSec || 0) * safeRate
+  );
 
   if (!blobCheck.valid) {
     console.log('[Notes Chunk Debug]', {
@@ -2050,6 +2456,12 @@ async function processSingleChunk({
       error: blobCheck.reason
     });
     throw new Error(\`Invalid audio chunk #\${chunkNum}: \${blobCheck.reason}\`);
+  }
+
+  // Check audio level before sending to Gemini; if almost entirely silent, skip API call
+  const audioActivity = await measureAudioBlobActivity(usableBlob);
+  if (audioActivity && audioActivity.isAlmostSilent) {
+    return await completeChunkNoSpeech('audio almost silent', chunkVideoEndSec);
   }
 
   reportProgress(\`Transcribing Chunk #\${chunkNum} (\${formatMinuteRange(chunkOffsetSec)})...\`, {
@@ -2098,6 +2510,10 @@ async function processSingleChunk({
     lastChunkRequestCompletedAt = Date.now();
   }
 
+  if (genResult && genResult.noSpeech) {
+    return await completeChunkNoSpeech('completed (no speech)', chunkVideoEndSec);
+  }
+
   const rawText = typeof genResult === 'string' ? genResult : genResult.text;
   const firstTimestamp =
     (genResult && genResult.firstTimestamp) || getFirstTranscribedTimestamp(rawText) || 'none';
@@ -2136,10 +2552,10 @@ async function processSingleChunk({
     false
   );
 
-  const chunkVideoEndSec = Math.max(
-    safeVideoStart,
-    safeVideoStart + (blobCheck.expectedDurationSec || chunkDurationSec || 0) * safeRate
-  );
+  if (!entries.length) {
+    return await completeChunkNoSpeech('empty parsed transcript', chunkVideoEndSec);
+  }
+
   const chunkResult = {
     index: chunkIndex,
     chunkOffsetSec,
@@ -2150,7 +2566,10 @@ async function processSingleChunk({
     expectedDurationSec: blobCheck.expectedDurationSec,
     range: formatMinuteRange(chunkOffsetSec),
     entries,
+    isPreRoll: Boolean(isPreRoll),
     failed: false,
+    noSpeech: false,
+    status: 'completed',
     error: '',
     errorKind: ''
   };
@@ -2190,7 +2609,8 @@ function enqueueAudioChunk(
   videoStartSec,
   playbackRate,
   expectedDurationSec = 0,
-  rawParts = null
+  rawParts = null,
+  isPreRoll = false
 ) {
   if (!audioBlob || !audioBlob.size) return;
 
@@ -2243,63 +2663,96 @@ function enqueueAudioChunk(
         apiKey: liveKey,
         tabTitle: titleSnap,
         notesLanguage: langSnap,
-        isFinalChunk
+        isFinalChunk,
+        isPreRoll
       });
     } catch (err) {
       const errorMsg = err && err.message ? err.message : 'Gemini API error';
       const errorKind = classifyGeminiError(err, err && err.statusCode);
-      const prevPending = pendingChunksMap.get(chunkIndex);
-      pendingChunksMap.set(chunkIndex, {
-        sessionId: sessionSnap,
-        recordId: recordSnap,
-        chunkIndex,
-        chunkOffsetSec,
-        audioStartSec,
-        videoStartSec: safeVideoStart,
-        videoEndSec: safeVideoEnd,
-        playbackRate: safeRate,
-        expectedDurationSec: safeExpectedDur,
-        status: 'pending',
-        error: errorMsg,
-        errorKind,
-        attempts: (prevPending ? prevPending.attempts : 0) + 1,
-        updatedAt: Date.now()
-      });
-
-      const failResult = {
-        index: chunkIndex,
-        chunkOffsetSec,
-        audioStartSec,
-        videoStartSec: safeVideoStart,
-        videoEndSec: safeVideoEnd,
-        playbackRate: safeRate,
-        expectedDurationSec: safeExpectedDur,
-        range: formatMinuteRange(chunkOffsetSec),
-        entries: [
-          {
-            localSeconds: 0,
-            seconds: safeVideoStart,
-            timestamp: formatClockHMS(safeVideoStart),
-            text: '[CHUNK FAILED - RETRY AVAILABLE]'
-          }
-        ],
-        failed: true,
-        error: errorMsg,
-        errorKind
-      };
-
-      const existingIdx = processedChunks.findIndex((c) => c.index === chunkIndex);
-      if (existingIdx >= 0) {
-        processedChunks[existingIdx] = failResult;
+      if (!isRealPendingError(err, err && err.statusCode)) {
+        const noSpeechResult = {
+          index: chunkIndex,
+          chunkOffsetSec,
+          audioStartSec,
+          videoStartSec: safeVideoStart,
+          videoEndSec: safeVideoEnd,
+          playbackRate: safeRate,
+          expectedDurationSec: safeExpectedDur,
+          range: formatMinuteRange(chunkOffsetSec),
+          entries: [],
+          isPreRoll: Boolean(isPreRoll),
+          failed: false,
+          noSpeech: true,
+          status: 'completed (no speech)',
+          error: '',
+          errorKind: ''
+        };
+        const existingIdx = processedChunks.findIndex((c) => c.index === chunkIndex);
+        if (existingIdx >= 0) {
+          processedChunks[existingIdx] = noSpeechResult;
+        } else {
+          processedChunks.push(noSpeechResult);
+        }
+        pendingChunksMap.delete(chunkIndex);
+        await deleteRawAudioChunkFromDb(sessionSnap, chunkIndex);
+        reportProgress(\`Chunk #\${chunkNum} completed (no speech)\`, {
+          chunksProcessed: processedChunks.filter((c) => !c.failed).length,
+          bannerMessage: \`Chunk #\${chunkNum} completed (no speech).\`
+        });
       } else {
-        processedChunks.push(failResult);
-      }
+        const prevPending = pendingChunksMap.get(chunkIndex);
+        pendingChunksMap.set(chunkIndex, {
+          sessionId: sessionSnap,
+          recordId: recordSnap,
+          chunkIndex,
+          chunkOffsetSec,
+          audioStartSec,
+          videoStartSec: safeVideoStart,
+          videoEndSec: safeVideoEnd,
+          playbackRate: safeRate,
+          expectedDurationSec: safeExpectedDur,
+          status: 'pending',
+          error: errorMsg,
+          errorKind,
+          attempts: (prevPending ? prevPending.attempts : 0) + 1,
+          updatedAt: Date.now()
+        });
 
-      emitPendingChunksUpdated(errorKind, errorMsg);
-      reportProgress(\`Chunk #\${chunkNum} pending — audio kept for retry\`, {
-        chunksProcessed: processedChunks.filter((c) => !c.failed).length,
-        bannerMessage: \`Chunk #\${chunkNum} waiting for API. Recording continues.\`
-      });
+        const failResult = {
+          index: chunkIndex,
+          chunkOffsetSec,
+          audioStartSec,
+          videoStartSec: safeVideoStart,
+          videoEndSec: safeVideoEnd,
+          playbackRate: safeRate,
+          expectedDurationSec: safeExpectedDur,
+          range: formatMinuteRange(chunkOffsetSec),
+          entries: [
+            {
+              localSeconds: 0,
+              seconds: safeVideoStart,
+              timestamp: formatClockHMS(safeVideoStart),
+              text: '[CHUNK FAILED - RETRY AVAILABLE]'
+            }
+          ],
+          failed: true,
+          error: errorMsg,
+          errorKind
+        };
+
+        const existingIdx = processedChunks.findIndex((c) => c.index === chunkIndex);
+        if (existingIdx >= 0) {
+          processedChunks[existingIdx] = failResult;
+        } else {
+          processedChunks.push(failResult);
+        }
+
+        emitPendingChunksUpdated(errorKind, errorMsg);
+        reportProgress(\`Chunk #\${chunkNum} pending — audio kept for retry\`, {
+          chunksProcessed: processedChunks.filter((c) => !c.failed).length,
+          bannerMessage: \`Chunk #\${chunkNum} waiting for API. Recording continues.\`
+        });
+      }
     }
 
     // Immediately save partial transcript & progressively sync to Saved Transcripts after EVERY chunk
@@ -2539,6 +2992,20 @@ async function cleanupAudioResources() {
     activeStream.getTracks().forEach((t) => t.stop());
     activeStream = null;
   }
+  if (preRollProcessor) {
+    try {
+      preRollProcessor.onaudioprocess = null;
+      preRollProcessor.disconnect();
+    } catch (_) {}
+    preRollProcessor = null;
+  }
+  if (preRollSinkGain) {
+    try {
+      preRollSinkGain.disconnect();
+    } catch (_) {}
+    preRollSinkGain = null;
+  }
+  resetPreRollBuffer();
   if (audioContext) {
     try {
       await audioContext.close();
@@ -2635,6 +3102,23 @@ async function startCapture({
   analyserNode = audioContext.createAnalyser();
   analyserNode.fftSize = 2048;
   source.connect(analyserNode); // Tap raw audio BEFORE mute gain so silence detection works even when tab is muted
+
+  // Rolling 5-second PCM pre-roll buffer tapped BEFORE mute gain (active only during silent pause)
+  if (typeof audioContext.createScriptProcessor === 'function') {
+    preRollProcessor = audioContext.createScriptProcessor(4096, 1, 1);
+    preRollSinkGain = audioContext.createGain();
+    preRollSinkGain.gain.value = 0;
+    preRollProcessor.onaudioprocess = (ev) => {
+      if (!isRecording || !isSilentPaused) return;
+      const inputBuf = ev && ev.inputBuffer;
+      if (!inputBuf) return;
+      pushPcmToPreRoll(inputBuf.getChannelData(0), inputBuf.sampleRate || audioContext.sampleRate);
+    };
+    source.connect(preRollProcessor);
+    preRollProcessor.connect(preRollSinkGain);
+    preRollSinkGain.connect(audioContext.destination);
+  }
+
   gainNode = audioContext.createGain();
   gainNode.gain.value = isMuted ? 0 : 1;
   source.connect(gainNode);
@@ -2689,6 +3173,8 @@ async function beginPreparedRecording({
   isRecording = true;
   isPaused = false;
   isSilentPaused = false;
+  silentPausedAtVideoSec = 0;
+  resetPreRollBuffer();
   resetSilenceWindow();
   chunkActiveMs = 0;
   totalActiveMsRecorded = 0;
@@ -2761,15 +3247,12 @@ async function stopCaptureAndFinalize({
       flushActiveClockDelta();
     }
 
-    const baseVideoEnd =
-      stopReason === 'forwarded_timeout'
-        ? Math.max(Number(explicitVideoEndSec) || 0, Number(recordedUntil) || 0, recordedUntilSec || 0)
-        : Math.max(
-            Number(explicitVideoEndSec) || 0,
-            Number(recordedUntil) || 0,
-            recordedUntilSec || 0,
-            lastVideoTimeSec || 0
-          );
+    const baseVideoEnd = Math.max(
+      Number(explicitVideoEndSec) || 0,
+      Number(recordedUntil) || 0,
+      recordedUntilSec || 0,
+      lastVideoTimeSec || 0
+    );
     const paddedExtraVideoSec =
       appliedPaddingMs > 0 ? (appliedPaddingMs / 1000) * sanitizePlaybackRate(currentPlaybackRate) : 0;
     recordedVideoEndSec = Math.max(0, baseVideoEnd + paddedExtraVideoSec);
@@ -2841,19 +3324,27 @@ async function stopCaptureAndFinalize({
     await chunkQueue;
 
     if (!processedChunks.length && !pendingChunksMap.size && !appendBaseEntries.length) {
-      throw new Error(
-        'No audio speech was captured. Make sure the lecture tab was playing audio.'
-      );
+      await clearSessionAudioFromDb(currentSessionId, false);
+      stopPendingRetryTimer();
+      await chrome.runtime.sendMessage({
+        type: 'NOTES_READY',
+        noSpeechOnly: true,
+        payload: null
+      });
+      return;
     }
 
     const merged = mergeVerbatimChunks(activeTabTitle, processedChunks, recordedVideoEndSec);
     const notePayload = buildSessionPayload(merged, durationSeconds, false);
     const lastTranscribedTimestamp = getLastTranscribedTimestamp(merged.transcript);
+    const hasSpeech = hasSpokenTranscriptText(merged.transcript);
+    const hasRealPending = notePayload.pendingChunks.length > 0;
 
     console.log('[Notes Transcript Debug]', {
       sessionId: currentSessionId,
       stopReason: stopReason || 'manual',
       status: notePayload.status,
+      hasSpeech,
       pendingCount: notePayload.pendingChunks.length,
       totalRecordedDurationSec: Math.round(totalRecordedSec * 100) / 100,
       recordedVideoEndSec: Math.round(recordedVideoEndSec * 100) / 100,
@@ -2867,14 +3358,27 @@ async function stopCaptureAndFinalize({
       chunksCount: processedChunks.length
     });
 
+    if (!hasSpeech && !hasRealPending) {
+      await clearSessionAudioFromDb(currentSessionId, false);
+      stopPendingRetryTimer();
+      await chrome.runtime.sendMessage({
+        type: 'NOTES_READY',
+        noSpeechOnly: true,
+        sessionId: currentSessionId,
+        payload: notePayload
+      });
+      return;
+    }
+
     await chrome.runtime.sendMessage({
       type: 'NOTES_READY',
       syncId: notePayload.id,
+      noSpeechOnly: false,
       payload: notePayload
     });
 
     // D7: Clear ONLY non-pending raw audio; keep pending audio in IndexedDB until transcribed
-    if (!merged.failedChunks.length && pendingChunksMap.size === 0) {
+    if (!notePayload.failedChunks.length && !hasRealPending) {
       await clearSessionAudioFromDb(currentSessionId, false);
       stopPendingRetryTimer();
     } else {
@@ -3081,52 +3585,76 @@ async function retryFailedChunks({
       } catch (err) {
         const errorMsg = err && err.message ? err.message : 'Gemini API error';
         const errorKind = classifyGeminiError(err, err && err.statusCode);
-        lastRetryErrKind = errorKind;
-        lastRetryErrMsg = errorMsg;
-        const prevPending = pendingChunksMap.get(idx);
-        pendingChunksMap.set(idx, {
-          sessionId: targetSession,
-          recordId: currentRecordId,
-          chunkIndex: idx,
-          chunkOffsetSec: stored.chunkOffsetSec,
-          audioStartSec: stored.audioStartSec,
-          videoStartSec: retryVideoStart,
-          videoEndSec: retryVideoEnd,
-          playbackRate: retryRate,
-          expectedDurationSec: stored.expectedDurationSec || 0,
-          status: 'pending',
-          error: errorMsg,
-          errorKind,
-          attempts: (prevPending ? prevPending.attempts : 0) + 1,
-          updatedAt: Date.now()
-        });
-        const failResult = {
-          index: idx,
-          chunkOffsetSec: stored.chunkOffsetSec,
-          audioStartSec: stored.audioStartSec,
-          videoStartSec: retryVideoStart,
-          videoEndSec: retryVideoEnd,
-          playbackRate: retryRate,
-          expectedDurationSec: stored.expectedDurationSec || 0,
-          range: formatMinuteRange(stored.chunkOffsetSec),
-          entries: [
-            {
-              localSeconds: 0,
-              seconds: retryVideoStart,
-              timestamp: formatClockHMS(retryVideoStart),
-              text: '[CHUNK FAILED - RETRY AVAILABLE]'
-            }
-          ],
-          failed: true,
-          error: errorMsg,
-          errorKind
-        };
-        const pos = processedChunks.findIndex((c) => c.index === idx);
-        if (pos >= 0) processedChunks[pos] = failResult;
-        else processedChunks.push(failResult);
+        if (!isRealPendingError(err, err && err.statusCode)) {
+          pendingChunksMap.delete(idx);
+          await deleteRawAudioChunkFromDb(targetSession, idx);
+          const noSpeechResult = {
+            index: idx,
+            chunkOffsetSec: stored.chunkOffsetSec,
+            audioStartSec: stored.audioStartSec,
+            videoStartSec: retryVideoStart,
+            videoEndSec: retryVideoEnd,
+            playbackRate: retryRate,
+            expectedDurationSec: stored.expectedDurationSec || 0,
+            range: formatMinuteRange(stored.chunkOffsetSec),
+            entries: [],
+            failed: false,
+            noSpeech: true,
+            status: 'completed (no speech)',
+            error: '',
+            errorKind: ''
+          };
+          const pos = processedChunks.findIndex((c) => c.index === idx);
+          if (pos >= 0) processedChunks[pos] = noSpeechResult;
+          else processedChunks.push(noSpeechResult);
+        } else {
+          lastRetryErrKind = errorKind;
+          lastRetryErrMsg = errorMsg;
+          const prevPending = pendingChunksMap.get(idx);
+          pendingChunksMap.set(idx, {
+            sessionId: targetSession,
+            recordId: currentRecordId,
+            chunkIndex: idx,
+            chunkOffsetSec: stored.chunkOffsetSec,
+            audioStartSec: stored.audioStartSec,
+            videoStartSec: retryVideoStart,
+            videoEndSec: retryVideoEnd,
+            playbackRate: retryRate,
+            expectedDurationSec: stored.expectedDurationSec || 0,
+            status: 'pending',
+            error: errorMsg,
+            errorKind,
+            attempts: (prevPending ? prevPending.attempts : 0) + 1,
+            updatedAt: Date.now()
+          });
+          const failResult = {
+            index: idx,
+            chunkOffsetSec: stored.chunkOffsetSec,
+            audioStartSec: stored.audioStartSec,
+            videoStartSec: retryVideoStart,
+            videoEndSec: retryVideoEnd,
+            playbackRate: retryRate,
+            expectedDurationSec: stored.expectedDurationSec || 0,
+            range: formatMinuteRange(stored.chunkOffsetSec),
+            entries: [
+              {
+                localSeconds: 0,
+                seconds: retryVideoStart,
+                timestamp: formatClockHMS(retryVideoStart),
+                text: '[CHUNK FAILED - RETRY AVAILABLE]'
+              }
+            ],
+            failed: true,
+            error: errorMsg,
+            errorKind
+          };
+          const pos = processedChunks.findIndex((c) => c.index === idx);
+          if (pos >= 0) processedChunks[pos] = failResult;
+          else processedChunks.push(failResult);
+        }
       }
 
-      await persistAndPushPartialProgress(pendingChunksMap.size > 0);
+      await persistAndPushPartialProgress(getPendingChunksArray().length > 0);
     }
 
     const merged = mergeVerbatimChunks(title, processedChunks);
@@ -3135,8 +3663,9 @@ async function retryFailedChunks({
       (existingRecord && existingRecord.durationSeconds) || 0,
       false
     );
+    const realPendingList = getPendingChunksArray();
 
-    if (!merged.failedChunks.length && pendingChunksMap.size === 0) {
+    if (!updatedPayload.failedChunks.length && realPendingList.length === 0) {
       await clearSessionAudioFromDb(targetSession, false);
       stopPendingRetryTimer();
     } else {
@@ -3150,11 +3679,11 @@ async function retryFailedChunks({
       retried,
       payload: updatedPayload,
       transcript: updatedPayload.transcript,
-      failedChunks: merged.failedChunks,
-      pendingChunks: getPendingChunksArray(),
+      failedChunks: updatedPayload.failedChunks,
+      pendingChunks: realPendingList,
       status: updatedPayload.status,
-      errorKind: lastRetryErrKind,
-      error: lastRetryErrMsg
+      errorKind: realPendingList.length > 0 ? lastRetryErrKind : '',
+      error: realPendingList.length > 0 ? lastRetryErrMsg : ''
     };
   } finally {
     isProcessing = prevProcessing;
@@ -3233,8 +3762,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     isPaused = true;
     if (message.pauseSource === 'silent') {
       isSilentPaused = true;
+      silentPausedAtVideoSec =
+        typeof message.silenceStartVideoTime === 'number'
+          ? message.silenceStartVideoTime
+          : estimateCurrentVideoTimeSec();
+      resetPreRollBuffer();
     } else {
       isSilentPaused = false;
+      silentPausedAtVideoSec = 0;
+      resetPreRollBuffer();
       resetSilenceWindow();
     }
     pauseAllRecorders()
@@ -3247,6 +3783,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     applyVideoMetricsUpdate(message);
     isPaused = false;
     isSilentPaused = false;
+    silentPausedAtVideoSec = 0;
+    resetPreRollBuffer();
     resetSilenceWindow();
     chunkLastTickAt = Date.now();
     resumeAllRecorders();
@@ -3283,6 +3821,35 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           error: err && err.message ? err.message : 'Retry failed.'
         })
       );
+    return true;
+  }
+
+  if (message.type === 'OFFSCREEN_CLEAR_PENDING_PART') {
+    const targetSession = message.sessionId || currentSessionId;
+    const targetChunkIdx =
+      typeof message.chunkIndex === 'number' ? message.chunkIndex : -1;
+    (async () => {
+      if (targetChunkIdx >= 0) {
+        pendingChunksMap.delete(targetChunkIdx);
+        const pos = processedChunks.findIndex((c) => c.index === targetChunkIdx);
+        if (pos >= 0 && processedChunks[pos].failed) {
+          processedChunks.splice(pos, 1);
+        }
+        await deleteRawAudioChunkFromDb(targetSession, targetChunkIdx);
+      }
+      const remaining = getPendingChunksArray();
+      if (remaining.length === 0) {
+        stopPendingRetryTimer();
+        if (!isRecording && !isProcessing) {
+          stopKeepAlive();
+        }
+      }
+      emitPendingChunksUpdated(
+        remaining.length > 0 ? lastErrorKind || '' : '',
+        ''
+      );
+      sendResponse({ ok: true, remainingCount: remaining.length, pendingChunks: remaining });
+    })().catch(() => sendResponse({ ok: false }));
     return true;
   }
 

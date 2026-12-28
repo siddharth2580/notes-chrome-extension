@@ -65,10 +65,32 @@ function formatHMS(totalSeconds: number): string {
   return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
+const REAL_PENDING_ERROR_KINDS = new Set(['quota', 'provider', 'auth', 'network']);
+
+function isRealPendingChunk(
+  chunk: SavedTranscriptRecord['pendingChunks'] extends Array<infer T> ? T : unknown,
+  fallbackErrorKind?: string,
+): boolean {
+  if (!chunk || typeof chunk !== 'object') return false;
+  const c = chunk as { noSpeech?: boolean; status?: string; errorKind?: string; error?: string };
+  if (c.noSpeech || c.status === 'completed (no speech)' || c.status === 'no_speech') {
+    return false;
+  }
+  const kind = String(c.errorKind || fallbackErrorKind || '').toLowerCase();
+  if (kind) {
+    return REAL_PENDING_ERROR_KINDS.has(kind);
+  }
+  const msg = String(c.error || '').toLowerCase();
+  if (!msg) return false;
+  return /quota|rate limit|resource_exhausted|429|401|403|invalid api key|api_key_invalid|api key not valid|permission_denied|unauthenticated|500|502|503|504|overloaded|high demand|unavailable|failed to fetch|networkerror|network|offline|err_/.test(
+    msg,
+  );
+}
+
 function getRecordStatus(rec: SavedTranscriptRecord): 'complete' | 'incomplete' {
   if (
-    rec.status === 'incomplete' ||
-    (Array.isArray(rec.pendingChunks) && rec.pendingChunks.length > 0)
+    Array.isArray(rec.pendingChunks) &&
+    rec.pendingChunks.some((ch) => isRealPendingChunk(ch, rec.errorKind))
   ) {
     return 'incomplete';
   }

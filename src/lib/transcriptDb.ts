@@ -4,7 +4,7 @@ export interface VideoRange {
 }
 
 export interface RecordingGap {
-  type: 'paused' | 'frozen' | 'silent' | 'skipped' | 'rewound-wait';
+  type: 'paused' | 'frozen' | 'silent' | 'ad' | 'skipped' | 'rewound' | 'rewound-wait';
   from: number;
   to: number;
 }
@@ -71,7 +71,9 @@ const VALID_GAP_TYPES = new Set<RecordingGap['type']>([
   'paused',
   'frozen',
   'silent',
+  'ad',
   'skipped',
+  'rewound',
   'rewound-wait',
 ]);
 

@@ -16,9 +16,9 @@ export const CONTENT_JS = `(() => {
       statusPausedVideo: 'Paused - Video Stopped',
       statusPausedFrozen: 'Paused - Video Froze',
       statusPausedSilent: 'Paused - No Speech',
+      statusPausedAd: 'Paused - Ad Playing',
       statusPausedSkip: 'Break Mode (Paused)',
       statusPausedManual: 'Paused',
-      statusForwarded: 'Skipped Forward',
       statusRewound: 'Rewound',
       statusProcessing: (n) => (n > 0 ? \`Processing Chunk #\${n}\` : 'Processing Chunk'),
       btnPause: 'Pause',
@@ -37,7 +37,8 @@ export const CONTENT_JS = `(() => {
       gapReasonPaused: 'video paused',
       gapReasonFrozen: 'video froze',
       gapReasonSilent: 'no speech / break',
-      gapReasonSkipped: 'break skipped',
+      gapReasonAd: 'ad',
+      gapReasonSkipped: 'skipped',
       gapReasonRewoundWait: 'already recorded part replayed',
       eventPausedClosed: (from, to) =>
         \`Paused \${from} - \${to} (video paused). Recording resumed from \${to}.\`,
@@ -45,23 +46,20 @@ export const CONTENT_JS = `(() => {
         \`Paused \${from} - \${to} (video froze). Recording resumed.\`,
       eventSilentClosed: (from, to) =>
         \`Paused \${from} - \${to} (no speech / break). Recording resumed.\`,
+      eventAdClosed: (from, to) =>
+        \`Paused \${from} - \${to} (ad). Recording resumed.\`,
       eventSkippedClosed: (from, to) =>
-        \`Break skipped \${from} - \${to}. Recording resumed from \${to}.\`,
+        \`Skipped \${from} - \${to}. Recording resumed from \${to}.\`,
       skipBreakActiveMsg:
         'Break mode active. Recording is paused. Press play on your video when you are done skipping ahead.',
       skipBreakExpiredMsg:
         'Break mode turned off after 10 minutes without playing. Recording stays paused.',
       apiPendingMsg: (n) =>
-        \`Gemini API issue (limit or provider problem). Recording continues; \${n} chunk(s) waiting. They will be transcribed when the API works again.\`,
+        \`Gemini API issue (limit or provider problem). Recording continues; \${n} chunk(s) waiting.\`,
       apiQuotaAuthMsg:
         'Your API key limit is reached or the provider has a problem. Try again after the limit resets or the provider recovers.',
       incompleteSavedMsg: (ts, n) =>
-        \`Transcript saved up to \${ts}. \${n} part(s) are waiting for the API. Open the Notes popup later to finish.\`,
-      forwardedMsg: (ts) =>
-        \`You skipped forward. Recorded up to [\${ts}]. Please set the video back to [\${ts}] to continue recording.\`,
-      forwardedCountdown: (sec) => \`Auto-stopping in \${sec}s\`,
-      forwardedTimeoutSaved: (ts) =>
-        \`Recording stopped. Transcript saved up to [\${ts}].\`,
+        \`Transcript saved up to \${ts}. \${n} part(s) waiting for the API.\`,
       rewoundMsg: (ts) =>
         \`You rewound the video. Already recorded up to [\${ts}]. Recording will resume automatically when the video reaches [\${ts}]. You can also skip forward to [\${ts}] to save time.\`,
       rewoundCatchUp: (mmss) => \`Remaining to catch up: \${mmss}\`,
@@ -87,9 +85,9 @@ export const CONTENT_JS = `(() => {
       statusPausedVideo: 'Paused - Video ruka hua hai',
       statusPausedFrozen: 'Paused - Video freeze hua',
       statusPausedSilent: 'Paused - Koi aawaz nahi',
+      statusPausedAd: 'Paused - Ad chal raha hai',
       statusPausedSkip: 'Break Mode (Paused)',
       statusPausedManual: 'Paused',
-      statusForwarded: 'Aage Skip Hua',
       statusRewound: 'Peeche Kiya',
       statusProcessing: (n) => (n > 0 ? \`Chunk #\${n} process ho raha hai\` : 'Chunk process ho raha hai'),
       btnPause: 'Pause',
@@ -108,7 +106,8 @@ export const CONTENT_JS = `(() => {
       gapReasonPaused: 'video pause hua',
       gapReasonFrozen: 'video freeze hua',
       gapReasonSilent: 'koi aawaz nahi / break',
-      gapReasonSkipped: 'break skip hua',
+      gapReasonAd: 'ad',
+      gapReasonSkipped: 'skipped',
       gapReasonRewoundWait: 'pehle record hua part dobara chala',
       eventPausedClosed: (from, to) =>
         \`Paused \${from} - \${to} (video pause hua). Recording \${to} se resume hui.\`,
@@ -116,23 +115,20 @@ export const CONTENT_JS = `(() => {
         \`Paused \${from} - \${to} (video freeze hua). Recording resume hui.\`,
       eventSilentClosed: (from, to) =>
         \`Paused \${from} - \${to} (koi aawaz nahi / break). Recording resume hui.\`,
+      eventAdClosed: (from, to) =>
+        \`Paused \${from} - \${to} (ad). Recording resume hui.\`,
       eventSkippedClosed: (from, to) =>
-        \`Break skip hua \${from} - \${to}. Recording \${to} se resume hui.\`,
+        \`Skipped \${from} - \${to}. Recording \${to} se resume hui.\`,
       skipBreakActiveMsg:
         'Break mode on hai. Recording paused hai. Skip karne ke baad jab video play karenge, recording resume ho jayegi.',
       skipBreakExpiredMsg:
         '10 minute tak video play na hone par break mode band ho gaya. Recording paused hi rahegi.',
       apiPendingMsg: (n) =>
-        \`Gemini API issue (limit ya provider problem). Recording jaari hai; \${n} chunk(s) waiting hain. API theek hone par transcribe ho jayenge.\`,
+        \`Gemini API issue (limit ya provider problem). Recording jaari hai; \${n} chunk(s) waiting.\`,
       apiQuotaAuthMsg:
         'Aapki API key ki limit khatam ho gayi hai ya provider mein problem hai. Limit reset hone ya provider theek hone ke baad dobara try karein.',
       incompleteSavedMsg: (ts, n) =>
-        \`Transcript \${ts} tak save hui hai. \${n} part(s) API ka intezaar kar rahe hain. Baad mein complete karne ke liye Notes popup kholein.\`,
-      forwardedMsg: (ts) =>
-        \`Aapne video aage skip kar diya hai. [\${ts}] tak record ho chuka hai. Recording jaari rakhne ke liye video ko wapas [\${ts}] par set karein.\`,
-      forwardedCountdown: (sec) => \`\${sec}s mein auto-stop hoga\`,
-      forwardedTimeoutSaved: (ts) =>
-        \`Recording ruk gayi. Transcript [\${ts}] tak save ho gayi.\`,
+        \`Transcript \${ts} tak save hui hai. \${n} part(s) API ka intezaar kar rahe hain.\`,
       rewoundMsg: (ts) =>
         \`Aapne video peeche kar diya hai. [\${ts}] tak pehle hi record ho chuka hai. Jab video [\${ts}] par pahunchega, recording apne aap resume ho jayegi. Time bachane ke liye aap seedha [\${ts}] par skip kar sakte hain.\`,
       rewoundCatchUp: (mmss) => \`Catch up karne mein baaki: \${mmss}\`,
@@ -151,7 +147,6 @@ export const CONTENT_JS = `(() => {
   const FORWARD_TOLERANCE_SEC = 3;
   const REWIND_TOLERANCE_SEC = 3;
   const REWIND_RESUME_TOLERANCE_SEC = 1;
-  const FORWARD_AUTO_STOP_SEC = 60;
   const EVENT_CARD_AUTO_HIDE_MS = 20000;
   const SKIP_MODE_TIMEOUT_MS = 10 * 60 * 1000;
   const OVERLAY_GAP_PX = 12;
@@ -172,7 +167,6 @@ export const CONTENT_JS = `(() => {
     videoScanInterval: null,
     bufferDebounceTimer: null,
     countdownInterval: null,
-    forwardTimeoutInterval: null,
     overlayAutoHideTimer: null,
     skipModeTimeoutTimer: null,
     teardownTimer: null,
@@ -186,19 +180,16 @@ export const CONTENT_JS = `(() => {
     lastObservedVideoTime: 0,
     lastObservedWallAt: 0,
     countdownRemaining: 0,
-    forwardDeadlineAt: 0,
-    forwardRemainingSec: 0,
-    forwardTimeoutFired: false,
     skipMode: false,
     skipFromSec: 0,
     pendingChunksCount: 0,
     eventsOpen: false,
     activeSegmentStart: null,
-    openGap: null, // { type: 'paused'|'frozen'|'silent'|'skipped'|'rewound-wait', from: number }
+    openGap: null, // { type: 'paused'|'frozen'|'silent'|'ad'|'skipped'|'rewound-wait', from: number }
     recordedRanges: [],
     gaps: [],
     recordingEvents: [],
-    localMode: 'idle', // 'idle' | 'countdown' | 'waiting_for_play' | 'recording' | 'paused_video' | 'paused_frozen' | 'paused_silent' | 'paused_skip' | 'paused_manual' | 'forwarded' | 'rewound' | 'processing' | 'finished'
+    localMode: 'idle', // 'idle' | 'countdown' | 'waiting_for_play' | 'recording' | 'paused_video' | 'paused_frozen' | 'paused_silent' | 'paused_ad' | 'paused_skip' | 'paused_manual' | 'rewound' | 'processing' | 'finished'
 
     // Dragging & layout listeners
     dragging: false,
@@ -237,6 +228,18 @@ export const CONTENT_JS = `(() => {
       return Boolean(v && !v.paused && !v.ended && v.readyState >= 2);
     },
 
+    isAdPlaying(video) {
+      const v = video || this.trackedVideo;
+      const player =
+        (v && typeof v.closest === 'function' && v.closest('.html5-video-player')) ||
+        document.querySelector('.html5-video-player');
+      if (!player || !player.classList) return false;
+      return (
+        player.classList.contains('ad-showing') ||
+        player.classList.contains('ad-interrupting')
+      );
+    },
+
     findPrimaryVideo() {
       const videos = Array.from(document.querySelectorAll('video'));
       if (!videos.length) return null;
@@ -271,7 +274,7 @@ export const CONTENT_JS = `(() => {
         type: 'SYNC_VIDEO_TIME',
         recordedUntil: this.recordedUntil,
         currentVideoTime: this.getVideoCurrentTime(),
-        forwardRemainingSec: this.localMode === 'forwarded' ? this.forwardRemainingSec : 0
+        forwardRemainingSec: 0
       });
     },
 
@@ -282,15 +285,6 @@ export const CONTENT_JS = `(() => {
         clearInterval(this.countdownInterval);
         this.countdownInterval = null;
       }
-    },
-
-    clearForwardTimer() {
-      if (this.forwardTimeoutInterval) {
-        clearInterval(this.forwardTimeoutInterval);
-        this.forwardTimeoutInterval = null;
-      }
-      this.forwardDeadlineAt = 0;
-      this.forwardRemainingSec = 0;
     },
 
     clearBufferDebounce() {
@@ -319,8 +313,9 @@ export const CONTENT_JS = `(() => {
       if (type === 'paused') return c.gapReasonPaused;
       if (type === 'frozen') return c.gapReasonFrozen;
       if (type === 'silent') return c.gapReasonSilent;
+      if (type === 'ad') return c.gapReasonAd;
       if (type === 'skipped') return c.gapReasonSkipped;
-      if (type === 'rewound-wait') return c.gapReasonRewoundWait;
+      if (type === 'rewound' || type === 'rewound-wait') return c.gapReasonRewoundWait;
       return type || '';
     },
 
@@ -367,8 +362,8 @@ export const CONTENT_JS = `(() => {
       const closed = { type, from, to, reason: this.getGapReasonText(type), closedAt: Date.now() };
       this.openGap = null;
 
-      // Record each cycle as a separate entry (only record non-trivial gaps or freeze events)
-      if (to > from || type === 'frozen') {
+      // Record each cycle as a separate entry (only record non-trivial gaps, freeze, or ad events)
+      if (to > from || type === 'frozen' || type === 'ad') {
         this.gaps.push({ type, from, to });
         this.recordingEvents.unshift({
           id: \`ev-\${Date.now()}-\${Math.random().toString(36).slice(2, 6)}\`,
@@ -380,7 +375,7 @@ export const CONTENT_JS = `(() => {
         });
         this.pushTimelineUpdate();
 
-        if (showNotification && type !== 'rewound-wait') {
+        if (showNotification && type !== 'rewound-wait' && type !== 'rewound') {
           const c = this.c();
           const fHMS = this.formatHMS(from);
           const tHMS = this.formatHMS(to);
@@ -388,6 +383,7 @@ export const CONTENT_JS = `(() => {
           if (type === 'paused') msg = c.eventPausedClosed(fHMS, tHMS);
           else if (type === 'frozen') msg = c.eventFrozenClosed(fHMS, tHMS);
           else if (type === 'silent') msg = c.eventSilentClosed(fHMS, tHMS);
+          else if (type === 'ad') msg = c.eventAdClosed(fHMS, tHMS);
           else if (type === 'skipped') msg = c.eventSkippedClosed(fHMS, tHMS);
           if (msg) {
             this.showOverlay({
@@ -428,13 +424,12 @@ export const CONTENT_JS = `(() => {
         this.localMode !== 'paused_video' &&
         this.localMode !== 'paused_frozen' &&
         this.localMode !== 'paused_silent' &&
-        this.localMode !== 'paused_manual' &&
-        this.localMode !== 'forwarded'
+        this.localMode !== 'paused_ad' &&
+        this.localMode !== 'paused_manual'
       ) {
         return;
       }
       this.clearBufferDebounce();
-      this.clearForwardTimer();
       this.clearSkipModeTimer();
 
       const fromSec = this.recordedUntil;
@@ -571,6 +566,15 @@ export const CONTENT_JS = `(() => {
       const dtSec = Math.max(0, (now - (self.lastObservedWallAt || now)) / 1000);
       const rate = Number.isFinite(v.playbackRate) && v.playbackRate > 0 ? v.playbackRate : 1;
 
+      if (self.isAdPlaying(v)) {
+        self.handleAdStart();
+        return;
+      }
+      if (self.localMode === 'paused_ad') {
+        self.handleAdEnd(v);
+        return;
+      }
+
       if (self.localMode === 'waiting_for_play' && self.isVideoActuallyPlaying(v)) {
         self.beginRecordingFromVideo(v);
         self.lastObservedVideoTime = current;
@@ -581,14 +585,14 @@ export const CONTENT_JS = `(() => {
       if (self.localMode === 'recording') {
         const maxLegitAdvance = Math.max(FORWARD_TOLERANCE_SEC, dtSec * rate + 2.5);
         if (current > self.recordedUntil + maxLegitAdvance) {
-          self.enterForwardedMode(current);
+          self.handleForwardSkip(current);
         } else if (current < self.recordedUntil - REWIND_TOLERANCE_SEC) {
           self.enterRewoundMode(current);
         } else if (current > self.recordedUntil) {
           self.recordedUntil = current;
           self.syncVideoTimeToBackground(false);
         }
-      } else if (self.localMode === 'forwarded' || self.localMode === 'rewound') {
+      } else if (self.localMode === 'rewound') {
         self.evaluateVideoPosition(current, false);
       }
 
@@ -605,7 +609,11 @@ export const CONTENT_JS = `(() => {
       if (v && (v.ended || (Number.isFinite(v.duration) && v.duration > 0 && v.currentTime >= v.duration - 0.5))) {
         return;
       }
-      if (self.skipMode) {
+      if (self.skipMode || self.localMode === 'paused_ad') {
+        return;
+      }
+      if (self.isAdPlaying(v)) {
+        self.handleAdStart();
         return;
       }
       if (self.localMode === 'recording') {
@@ -666,6 +674,15 @@ export const CONTENT_JS = `(() => {
       const v = self.trackedVideo;
       if (!v) return;
 
+      if (self.isAdPlaying(v)) {
+        self.handleAdStart();
+        return;
+      }
+      if (self.localMode === 'paused_ad') {
+        self.handleAdEnd(v);
+        return;
+      }
+
       if (self.localMode === 'waiting_for_play') {
         if (self.isVideoActuallyPlaying(v)) {
           self.beginRecordingFromVideo(v);
@@ -709,7 +726,7 @@ export const CONTENT_JS = `(() => {
           self.localMode !== 'paused_silent' &&
           current > self.recordedUntil + FORWARD_TOLERANCE_SEC
         ) {
-          self.enterForwardedMode(current);
+          self.handleForwardSkip(current);
           return;
         }
         if (current < self.recordedUntil - REWIND_TOLERANCE_SEC) {
@@ -738,7 +755,7 @@ export const CONTENT_JS = `(() => {
         return;
       }
 
-      if (self.localMode === 'forwarded' || self.localMode === 'rewound') {
+      if (self.localMode === 'rewound') {
         self.evaluateVideoPosition(self.getVideoCurrentTime(v), false);
       }
     },
@@ -747,9 +764,12 @@ export const CONTENT_JS = `(() => {
       const self = window.__NOTES_SMART_CONTROLLER__;
       if (!self) return;
       self.clearCountdownTimer();
-      self.clearForwardTimer();
       self.clearBufferDebounce();
       const v = self.trackedVideo;
+      if (self.isAdPlaying(v)) {
+        // An ad ended, NOT the lecture video!
+        return;
+      }
 
       if (self.localMode === 'idle' || self.localMode === 'processing' || self.localMode === 'finished') {
         return;
@@ -783,11 +803,110 @@ export const CONTENT_JS = `(() => {
 
     // -------------------- Smart Position Evaluation --------------------
 
-    evaluateVideoPosition(current, isSeekedEvent) {
+    handleAdStart() {
+      if (
+        this.localMode !== 'recording' &&
+        this.localMode !== 'paused_silent' &&
+        this.localMode !== 'paused_frozen'
+      ) {
+        return;
+      }
+      this.clearBufferDebounce();
+      if (this.openGap) {
+        this.closeGap(this.recordedUntil, false);
+      }
+      this.startGap('ad', this.recordedUntil);
+      this.localMode = 'paused_ad';
+      this.sendMsg({
+        type: 'VIDEO_EVENT',
+        event: 'paused',
+        gapType: 'ad',
+        recordedUntil: this.recordedUntil,
+        videoTime: this.recordedUntil,
+        reason: this.c().statusPausedAd
+      });
+      this.renderAll();
+    },
+
+    handleAdEnd(video) {
+      if (this.localMode !== 'paused_ad') return;
+      const v = video || this.trackedVideo;
+      const closed = this.closeGap(this.recordedUntil, true);
+      if (this.isVideoActuallyPlaying(v)) {
+        this.openRecordedSegment(this.recordedUntil);
+        this.localMode = 'recording';
+        this.lastObservedVideoTime = this.getVideoCurrentTime(v);
+        this.lastObservedWallAt = Date.now();
+        this.sendMsg({
+          type: 'VIDEO_EVENT',
+          event: 'resumed',
+          recordedUntil: this.recordedUntil,
+          videoTime: this.getVideoCurrentTime(v),
+          closedGap: closed,
+          recordedRanges: this.recordedRanges,
+          gaps: this.gaps,
+          recordingEvents: this.recordingEvents
+        });
+        this.renderAll(Boolean(closed));
+      } else {
+        this.startGap('paused', this.recordedUntil);
+        this.localMode = 'paused_video';
+        this.renderAll(Boolean(closed));
+      }
+    },
+
+    handleForwardSkip(currentVideoTime) {
       const v = this.trackedVideo;
       const isPlaying = this.isVideoActuallyPlaying(v);
+      const fromSec = Math.max(0, Math.floor(this.recordedUntil || 0));
+      const toSec = Math.max(fromSec, Math.floor(Number(currentVideoTime) || 0));
+      if (toSec <= fromSec) return;
 
-      // A3: While Skip Break mode is active, do NOT trigger 60s forward warning or rewind wait
+      this.clearBufferDebounce();
+      this.closeActiveRecordedSegment(this.recordedUntil);
+      this.openGap = { type: 'skipped', from: fromSec };
+      this.closeGap(toSec, true);
+
+      this.recordedUntil = currentVideoTime;
+      this.lastObservedVideoTime = currentVideoTime;
+      this.lastObservedWallAt = Date.now();
+
+      if (isPlaying) {
+        this.openRecordedSegment(currentVideoTime);
+        this.localMode = 'recording';
+        this.sendMsg({
+          type: 'VIDEO_EVENT',
+          event: 'resumed',
+          skipEnded: true,
+          recordedUntil: this.recordedUntil,
+          videoTime: currentVideoTime,
+          recordedRanges: this.recordedRanges,
+          gaps: this.gaps,
+          recordingEvents: this.recordingEvents
+        });
+      } else {
+        this.startGap('paused', currentVideoTime);
+        this.localMode = 'paused_video';
+        this.sendMsg({
+          type: 'VIDEO_EVENT',
+          event: 'paused',
+          gapType: 'paused',
+          recordedUntil: this.recordedUntil,
+          videoTime: currentVideoTime,
+          reason: this.c().statusPausedVideo
+        });
+      }
+      this.renderAll(true);
+    },
+
+    evaluateVideoPosition(current, isSeekedEvent) {
+      const v = this.trackedVideo;
+      if (this.isAdPlaying(v) || this.localMode === 'paused_ad') {
+        return;
+      }
+      const isPlaying = this.isVideoActuallyPlaying(v);
+
+      // While Skip Break mode is active, do NOT trigger forward skip or rewind wait
       if (this.skipMode || this.localMode === 'paused_skip') {
         return;
       }
@@ -804,13 +923,9 @@ export const CONTENT_JS = `(() => {
         return;
       }
 
-      // Skip ahead past recordedUntil (+3s tolerance) without Skip Break -> keep existing 60s warning
+      // Forward skip: log skipped gap, update recordedUntil, resume immediately with info card
       if (current > this.recordedUntil + FORWARD_TOLERANCE_SEC) {
-        if (this.localMode !== 'forwarded') {
-          this.enterForwardedMode(current);
-        } else {
-          this.updateLiveDisplays();
-        }
+        this.handleForwardSkip(current);
         return;
       }
 
@@ -820,34 +935,6 @@ export const CONTENT_JS = `(() => {
           this.enterRewoundMode(current);
         } else {
           this.updateLiveDisplays();
-        }
-        return;
-      }
-
-      // Inside catch-up / return zone
-      if (this.localMode === 'forwarded') {
-        // User returned within +/- 3 seconds of recordedUntil -> cancel 60s timer & resume
-        if (Math.abs(current - this.recordedUntil) <= FORWARD_TOLERANCE_SEC) {
-          this.clearForwardTimer();
-          this.hideOverlay();
-          if (isPlaying) {
-            this.localMode = 'recording';
-            this.sendMsg({
-              type: 'VIDEO_EVENT',
-              event: 'resumed',
-              recordedUntil: this.recordedUntil,
-              videoTime: current
-            });
-          } else {
-            this.localMode = 'paused_video';
-            this.sendMsg({
-              type: 'VIDEO_EVENT',
-              event: 'resolved_paused',
-              recordedUntil: this.recordedUntil,
-              videoTime: current
-            });
-          }
-          this.renderAll();
         }
         return;
       }
@@ -887,69 +974,10 @@ export const CONTENT_JS = `(() => {
       }
     },
 
-    enterForwardedMode(currentVideoTime) {
-      if (this.localMode === 'forwarded' && this.forwardTimeoutInterval) {
-        return;
-      }
-      this.clearBufferDebounce();
-      this.clearForwardTimer();
-      this.forwardTimeoutFired = false;
-      this.localMode = 'forwarded';
-      this.forwardRemainingSec = FORWARD_AUTO_STOP_SEC;
-      this.forwardDeadlineAt = Date.now() + FORWARD_AUTO_STOP_SEC * 1000;
-
-      this.sendMsg({
-        type: 'VIDEO_EVENT',
-        event: 'forwarded',
-        recordedUntil: this.recordedUntil,
-        videoTime: currentVideoTime,
-        remainingSec: this.forwardRemainingSec
-      });
-
-      this.renderAll();
-
-      // Strictly ONE 60-second timer at a time; cancelled immediately when recording resumes or rewinds
-      this.forwardTimeoutInterval = setInterval(() => {
-        if (this.localMode !== 'forwarded') {
-          this.clearForwardTimer();
-          return;
-        }
-        const rem = Math.max(0, Math.ceil((this.forwardDeadlineAt - Date.now()) / 1000));
-        this.forwardRemainingSec = rem;
-        this.updateLiveDisplays();
-        this.sendMsg({
-          type: 'VIDEO_EVENT',
-          event: 'forwarded_tick',
-          recordedUntil: this.recordedUntil,
-          videoTime: this.getVideoCurrentTime(),
-          remainingSec: rem
-        });
-
-        if (rem <= 0 && !this.forwardTimeoutFired) {
-          this.forwardTimeoutFired = true;
-          this.clearForwardTimer();
-          this.localMode = 'processing';
-          const ts = this.formatHMS(this.recordedUntil);
-          this.showOverlay({
-            variant: 'info',
-            title: this.c().forwardedTimeoutSaved(ts)
-          });
-          this.sendMsg({
-            type: 'VIDEO_EVENT',
-            event: 'forwarded_timeout',
-            recordedUntil: this.recordedUntil,
-            videoTime: this.getVideoCurrentTime()
-          });
-          this.renderAll();
-        }
-      }, 1000);
-    },
-
     enterRewoundMode(currentVideoTime) {
       this.clearBufferDebounce();
-      this.clearForwardTimer();
       this.closeActiveRecordedSegment(this.recordedUntil);
-      // A4: Rewind logged as 'rewound-wait' for display only
+      // Rewind logged as 'rewound-wait' for display only
       this.openGap = { type: 'rewound-wait', from: Math.floor(currentVideoTime) };
       this.localMode = 'rewound';
       this.sendMsg({
@@ -966,7 +994,6 @@ export const CONTENT_JS = `(() => {
 
     startCountdownFlow() {
       this.clearCountdownTimer();
-      this.clearForwardTimer();
       this.localMode = 'countdown';
       this.countdownRemaining = 3;
       this.renderAll();
@@ -1672,6 +1699,7 @@ export const CONTENT_JS = `(() => {
           this.localMode === 'paused_video' ||
           this.localMode === 'paused_frozen' ||
           this.localMode === 'paused_silent' ||
+          this.localMode === 'paused_ad' ||
           this.localMode === 'paused_skip'
         ) {
           const current = this.getVideoCurrentTime();
@@ -1683,9 +1711,9 @@ export const CONTENT_JS = `(() => {
             this.closeGap(nextPos, true);
             this.recordedUntil = nextPos;
           } else {
-            this.closeGap(current, true);
+            this.closeGap(this.localMode === 'paused_ad' ? this.recordedUntil : current, true);
           }
-          this.openRecordedSegment(this.getVideoCurrentTime());
+          this.openRecordedSegment(this.recordedUntil);
           this.localMode = 'recording';
           this.lastObservedWallAt = Date.now();
           this.sendMsg({
@@ -1702,7 +1730,6 @@ export const CONTENT_JS = `(() => {
 
       this.els.stopBtn.addEventListener('click', () => {
         this.clearCountdownTimer();
-        this.clearForwardTimer();
         this.clearBufferDebounce();
         this.clearSkipModeTimer();
         this.skipMode = false;
@@ -1799,18 +1826,7 @@ export const CONTENT_JS = `(() => {
       this.els.timer.textContent = this.formatHMS(this.recordedUntil);
       this.els.timer.title = \`\${c.recordedUpToPrefix} \${this.formatHMS(this.recordedUntil)}\`;
 
-      if (this.localMode === 'forwarded') {
-        const ts = this.formatHMS(this.recordedUntil);
-        const msg = c.forwardedMsg(ts);
-        const meta = c.forwardedCountdown(this.forwardRemainingSec);
-        this.showOverlay({
-          variant: 'warning',
-          eyebrow: c.statusForwarded,
-          msg,
-          highlight: meta,
-          highlightWarn: true
-        });
-      } else if (this.localMode === 'rewound') {
+      if (this.localMode === 'rewound') {
         const ts = this.formatHMS(this.recordedUntil);
         const current = this.getVideoCurrentTime();
         const remaining = Math.max(0, this.recordedUntil - current);
@@ -1960,17 +1976,6 @@ export const CONTENT_JS = `(() => {
         return;
       }
 
-      if (this.localMode === 'forwarded') {
-        badge.classList.add('paused');
-        badge.textContent = c.statusForwarded;
-        this.els.pauseResumeBtn.textContent = c.btnResume;
-        this.els.pauseResumeBtn.disabled = true;
-        this.els.stopBtn.textContent = c.btnStopSave;
-        this.els.stopBtn.disabled = false;
-        this.updateLiveDisplays();
-        return;
-      }
-
       if (this.localMode === 'rewound') {
         badge.classList.add('paused');
         badge.textContent = c.statusRewound;
@@ -2026,6 +2031,22 @@ export const CONTENT_JS = `(() => {
           this.showOverlay({
             variant: 'warning',
             title: c.statusPausedSilent
+          });
+        }
+        return;
+      }
+
+      if (this.localMode === 'paused_ad') {
+        badge.classList.add('paused');
+        badge.textContent = c.statusPausedAd;
+        this.els.pauseResumeBtn.textContent = c.btnResume;
+        this.els.pauseResumeBtn.disabled = false;
+        this.els.stopBtn.textContent = c.btnStopSave;
+        this.els.stopBtn.disabled = false;
+        if (!preserveOverlay) {
+          this.showOverlay({
+            variant: 'warning',
+            title: c.statusPausedAd
           });
         }
         return;
@@ -2088,28 +2109,25 @@ export const CONTENT_JS = `(() => {
 
       if (nextState.status === 'processing') {
         this.clearCountdownTimer();
-        this.clearForwardTimer();
         this.localMode = 'processing';
       } else if (nextState.isRecording && nextState.isPaused) {
         if (nextState.pauseSource === 'skipped' || this.skipMode) {
-          this.clearForwardTimer();
           this.localMode = 'paused_skip';
         } else if (nextState.pauseSource === 'manual') {
-          this.clearForwardTimer();
           this.localMode = 'paused_manual';
         } else if (nextState.pauseSource === 'frozen') {
           this.localMode = 'paused_frozen';
         } else if (nextState.pauseSource === 'silent') {
           this.localMode = 'paused_silent';
-        } else if (nextState.pauseSource === 'video' && this.localMode !== 'forwarded' && this.localMode !== 'rewound') {
+        } else if (nextState.pauseSource === 'ad') {
+          this.localMode = 'paused_ad';
+        } else if (nextState.pauseSource === 'video' && this.localMode !== 'rewound') {
           this.localMode = 'paused_video';
-        } else if (nextState.pauseSource === 'forwarded' && this.localMode !== 'forwarded') {
-          this.enterForwardedMode(this.getVideoCurrentTime());
         } else if (nextState.pauseSource === 'rewound' && this.localMode !== 'rewound') {
           this.enterRewoundMode(this.getVideoCurrentTime());
         }
       } else if (nextState.isRecording && !nextState.isPaused) {
-        if (this.localMode !== 'forwarded' && this.localMode !== 'rewound' && !this.skipMode) {
+        if (this.localMode !== 'rewound' && this.localMode !== 'paused_ad' && !this.skipMode) {
           this.localMode = 'recording';
         }
       }
@@ -2121,10 +2139,19 @@ export const CONTENT_JS = `(() => {
       clearInterval(this.timerInterval);
       clearInterval(this.videoScanInterval);
 
-      // Fast 250ms loop strictly tracking video.currentTime
+      // Fast 250ms loop strictly tracking video.currentTime & YouTube ad state
       this.timerInterval = setInterval(() => {
         const v = this.trackedVideo;
         if (v && !this.isSeeking && !v.seeking) {
+          if (this.isAdPlaying(v)) {
+            this.handleAdStart();
+            this.updateLiveDisplays();
+            return;
+          }
+          if (this.localMode === 'paused_ad') {
+            this.handleAdEnd(v);
+          }
+
           const current = this.getVideoCurrentTime(v);
           const now = Date.now();
           const dtSec = Math.max(0, (now - (this.lastObservedWallAt || now)) / 1000);
@@ -2136,7 +2163,7 @@ export const CONTENT_JS = `(() => {
             if (!v.paused && !v.ended) {
               const maxLegitAdvance = Math.max(FORWARD_TOLERANCE_SEC, dtSec * rate + 2.5);
               if (current > this.recordedUntil + maxLegitAdvance) {
-                this.enterForwardedMode(current);
+                this.handleForwardSkip(current);
               } else if (current < this.recordedUntil - REWIND_TOLERANCE_SEC) {
                 this.enterRewoundMode(current);
               } else if (current > this.recordedUntil) {
@@ -2173,7 +2200,6 @@ export const CONTENT_JS = `(() => {
       clearInterval(this.timerInterval);
       clearInterval(this.videoScanInterval);
       this.clearCountdownTimer();
-      this.clearForwardTimer();
       this.clearBufferDebounce();
       this.clearOverlayAutoHide();
       this.clearSkipModeTimer();
@@ -2211,7 +2237,6 @@ export const CONTENT_JS = `(() => {
     init(state) {
       clearTimeout(this.teardownTimer);
       this.clearCountdownTimer();
-      this.clearForwardTimer();
       this.clearBufferDebounce();
       this.clearOverlayAutoHide();
       this.clearSkipModeTimer();
@@ -2221,7 +2246,6 @@ export const CONTENT_JS = `(() => {
       this.recordedUntil =
         state && typeof state.recordedUntil === 'number' ? state.recordedUntil : 0;
       this.isSeeking = false;
-      this.forwardTimeoutFired = false;
       this.skipMode = false;
       this.pendingChunksCount = (state && state.pendingChunksCount) || 0;
       this.eventsOpen = false;
@@ -2296,11 +2320,15 @@ export const CONTENT_JS = `(() => {
           typeof message.videoTime === 'number'
             ? message.videoTime
             : controller.getVideoCurrentTime();
-        controller.closeGap(current, true);
+        const gapCloseSec =
+          typeof message.gapCloseVideoTime === 'number' && Number.isFinite(message.gapCloseVideoTime)
+            ? message.gapCloseVideoTime
+            : current;
+        controller.closeGap(gapCloseSec, true);
         if (current > controller.recordedUntil) {
           controller.recordedUntil = current;
         }
-        controller.openRecordedSegment(current);
+        controller.openRecordedSegment(gapCloseSec);
         controller.localMode = 'recording';
         controller.lastObservedWallAt = Date.now();
         controller.renderAll(true);
@@ -2334,7 +2362,6 @@ export const CONTENT_JS = `(() => {
 
     if (message.type === 'RECORDING_FINISHED') {
       controller.clearCountdownTimer();
-      controller.clearForwardTimer();
       controller.clearBufferDebounce();
       controller.clearSkipModeTimer();
       controller.skipMode = false;
@@ -2354,8 +2381,6 @@ export const CONTENT_JS = `(() => {
         finishMsg = c.incompleteSavedMsg(controller.formatHMS(savedSec), pendingCount);
       } else if (message.stopReason === 'video_ended') {
         finishMsg = c.videoCompletedSaved;
-      } else if (message.stopReason === 'forwarded_timeout') {
-        finishMsg = c.forwardedTimeoutSaved(controller.formatHMS(savedSec));
       }
       controller.localMode = 'finished';
       controller.renderAll(true);
@@ -2370,7 +2395,6 @@ export const CONTENT_JS = `(() => {
 
     if (message.type === 'RECORDING_ERROR_ALERT') {
       controller.clearCountdownTimer();
-      controller.clearForwardTimer();
       controller.clearSkipModeTimer();
       controller.showOverlay({
         variant: 'error',

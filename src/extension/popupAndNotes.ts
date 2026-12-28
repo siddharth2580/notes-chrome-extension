@@ -500,7 +500,40 @@ export const POPUP_HTML = `<!doctype html>
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 6px;
+      }
+
+      .pending-item-meta {
+        display: flex;
+        align-items: center;
         gap: 8px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .btn-clear-part {
+        background-color: transparent;
+        border: 1px solid #4d3816;
+        color: #fde68a;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
+        font-size: 10px;
+        font-weight: 500;
+        padding: 2px 7px;
+        border-radius: 5px;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+      }
+
+      .btn-clear-part:hover:not(:disabled) {
+        background-color: #2c2010;
+        border-color: #fbbf24;
+        color: #fef3c7;
+      }
+
+      .btn-clear-part:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
       }
 
       .pending-msg {
@@ -796,8 +829,9 @@ export const POPUP_JS = `const UI_COPY = {
     statusPaused: 'Paused - Video Stopped',
     statusPausedFrozen: 'Paused - Video froze / buffering',
     statusPausedSilent: 'Paused - No speech or break detected',
+    statusPausedAd: 'Paused - Ad playing',
     statusPausedSkip: 'Paused - Break skipped (waiting for play)',
-    statusForwarded: 'Skipped forward — set video back to continue.',
+    statusForwarded: 'Skipped forward — continuing from new position.',
     statusRewound: 'Rewound — waiting to catch up to recorded point.',
     statusProcessing: 'Transcribing chunks & syncing to Saved Transcripts...',
     statusStopping: 'Finalizing verbatim transcript & syncing...',
@@ -814,6 +848,7 @@ export const POPUP_JS = `const UI_COPY = {
       'Your API key limit is reached or the provider has a problem. Try again after the limit resets or the provider recovers.',
     retryNowBtn: 'Retry now',
     retryingBtn: 'Retrying...',
+    clearBtn: 'Clear',
     pendingAllDone: 'All pending parts transcribed and merged into your saved transcript.',
     pendingStillWaiting: 'Some parts are still waiting for the API. They stay saved locally.',
     continueTitle: 'Resume previous recording',
@@ -822,7 +857,7 @@ export const POPUP_JS = `const UI_COPY = {
     continueHintArmed: 'Ready to append to the same transcript. Press Start Recording when ready.',
     continueCancelBtn: 'Cancel',
     incompleteSavedPrefix: 'Transcript saved up to',
-    incompleteSavedMid: 'part(s) are waiting for the API. Open the Notes popup later to finish.'
+    incompleteSavedMid: 'part(s) waiting for the API. Open the Notes popup later to finish.'
   },
   hi: {
     lastNotes: 'Pichle Notes',
@@ -856,8 +891,9 @@ export const POPUP_JS = `const UI_COPY = {
     statusPaused: 'Paused - Video ruka hua hai',
     statusPausedFrozen: 'Paused - Video freeze / buffering',
     statusPausedSilent: 'Paused - Koi speech nahi mili (break)',
+    statusPausedAd: 'Paused - Ad chal raha hai',
     statusPausedSkip: 'Paused - Break skip hua (play ka intezaar)',
-    statusForwarded: 'Aage skip hua — jaari rakhne ke liye video wapas set karein.',
+    statusForwarded: 'Aage skip hua — nayi position se continue ho raha hai.',
     statusRewound: 'Video peeche hua — record point tak catch up ka intezaar hai.',
     statusProcessing: 'Transcript chunks Saved Transcripts mein sync ho rahe hain...',
     statusStopping: 'Final verbatim transcript sync ho rahi hai...',
@@ -874,6 +910,7 @@ export const POPUP_JS = `const UI_COPY = {
       'Aapki API key limit poori ho gayi hai ya provider mein problem hai. Limit reset hone ya provider theek hone ke baad dobara try karein.',
     retryNowBtn: 'Retry now',
     retryingBtn: 'Retry ho raha hai...',
+    clearBtn: 'Clear',
     pendingAllDone: 'Saare pending parts transcribe hokar usi transcript mein merge ho gaye.',
     pendingStillWaiting: 'Kuch parts abhi API ka intezaar kar rahe hain. Audio locally safe hai.',
     continueTitle: 'Pichli recording continue karein',
@@ -1115,6 +1152,43 @@ function setNotesLangUI(lang) {
   langEnglishBtn.classList.toggle('active', selectedNotesLang === 'english');
 }
 
+function isRealPendingChunk(chunk, fallbackErrorKind) {
+  if (!chunk) return false;
+  if (chunk.noSpeech || chunk.status === 'completed (no speech)' || chunk.status === 'no_speech') {
+    return false;
+  }
+  const kind = String((chunk && chunk.errorKind) || fallbackErrorKind || '').toLowerCase();
+  if (kind) {
+    return kind === 'quota' || kind === 'provider' || kind === 'auth' || kind === 'network';
+  }
+  const msg = String((chunk && chunk.error) || '').toLowerCase();
+  if (!msg) return false;
+  return /quota|rate limit|resource_exhausted|429|401|403|invalid api key|api_key_invalid|api key not valid|permission_denied|unauthenticated|500|502|503|504|overloaded|high demand|unavailable|failed to fetch|networkerror|network|offline|err_/.test(msg);
+}
+
+function getRealPendingItems() {
+  const allItems = [];
+  for (const sess of pendingSessions || []) {
+    const chunks = Array.isArray(sess.pendingChunks) ? sess.pendingChunks : [];
+    for (const ch of chunks) {
+      if (!isRealPendingChunk(ch, sess.errorKind)) continue;
+      allItems.push({
+        sessionId: sess.sessionId || ch.sessionId || '',
+        recordId: sess.recordId || ch.recordId || '',
+        chunkIndex: ch.chunkIndex,
+        errorKind: ch.errorKind || sess.errorKind || '',
+        error: ch.error || sess.error || '',
+        startSec: Number(ch.videoStartSec) || 0,
+        endSec:
+          Number(ch.videoEndSec) > Number(ch.videoStartSec)
+            ? Number(ch.videoEndSec)
+            : (Number(ch.videoStartSec) || 0) + (Number(ch.expectedDurationSec) || 900)
+      });
+    }
+  }
+  return allItems;
+}
+
 function isQuotaOrProviderError(errKind, errText) {
   if (errKind === 'quota' || errKind === 'auth' || errKind === 'provider') return true;
   const s = String(errText || '').toLowerCase();
@@ -1130,23 +1204,10 @@ function renderPendingCard() {
       currentState.status === 'waiting_for_play' ||
       currentState.status === 'processing');
 
-  const allItems = [];
+  const allItems = getRealPendingItems();
   let hasApiIssue = false;
-  for (const sess of pendingSessions || []) {
-    const chunks = Array.isArray(sess.pendingChunks) ? sess.pendingChunks : [];
-    if (isQuotaOrProviderError(sess.errorKind, sess.error)) hasApiIssue = true;
-    for (const ch of chunks) {
-      if (isQuotaOrProviderError(ch.errorKind, ch.error)) hasApiIssue = true;
-      allItems.push({
-        sessionId: sess.sessionId || ch.sessionId || '',
-        chunkIndex: ch.chunkIndex,
-        startSec: Number(ch.videoStartSec) || 0,
-        endSec:
-          Number(ch.videoEndSec) > Number(ch.videoStartSec)
-            ? Number(ch.videoEndSec)
-            : (Number(ch.videoStartSec) || 0) + (Number(ch.expectedDurationSec) || 900)
-      });
-    }
+  for (const item of allItems) {
+    if (isQuotaOrProviderError(item.errorKind, item.error)) hasApiIssue = true;
   }
 
   if (!allItems.length) {
@@ -1161,12 +1222,38 @@ function renderPendingCard() {
   for (const item of allItems.slice(0, 6)) {
     const li = document.createElement('li');
     li.className = 'pending-item';
+
+    const metaWrap = document.createElement('span');
+    metaWrap.className = 'pending-item-meta';
     const labelSpan = document.createElement('span');
     labelSpan.textContent = \`\${c.pendingPartPrefix} \${Number(item.chunkIndex || 0) + 1}\`;
     const rangeSpan = document.createElement('span');
     rangeSpan.textContent = \`\${formatHMS(item.startSec)} - \${formatHMS(item.endSec)}\`;
-    li.appendChild(labelSpan);
-    li.appendChild(rangeSpan);
+    metaWrap.appendChild(labelSpan);
+    metaWrap.appendChild(rangeSpan);
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn-clear-part';
+    clearBtn.textContent = c.clearBtn;
+    clearBtn.disabled = retryInProgress || Boolean(activeRecording);
+    clearBtn.addEventListener('click', async () => {
+      clearBtn.disabled = true;
+      try {
+        await chrome.runtime.sendMessage({
+          type: 'CLEAR_PENDING_PART',
+          sessionId: item.sessionId,
+          recordId: item.recordId,
+          chunkIndex: Number(item.chunkIndex)
+        });
+        await refreshState();
+      } catch (_) {
+        clearBtn.disabled = false;
+      }
+    });
+
+    li.appendChild(metaWrap);
+    li.appendChild(clearBtn);
     pendingList.appendChild(li);
   }
 
@@ -1201,7 +1288,12 @@ function renderContinueCard() {
       currentState.status === 'waiting_for_play' ||
       currentState.status === 'processing');
 
-  if (!continueSession || isBusy || !(Number(continueSession.continueFromSec) > 0)) {
+  if (
+    !continueSession ||
+    isBusy ||
+    !(Number(continueSession.pendingCount) > 0) ||
+    !(Number(continueSession.continueFromSec) > 0)
+  ) {
     continueCard.classList.add('hidden');
     return;
   }
@@ -1268,10 +1360,7 @@ function applyState(state) {
 
     if (state.isPaused) {
       pauseResumeBtn.textContent = c.resumeBtn;
-      if (state.pauseSource === 'forwarded') {
-        statusText.textContent = c.statusForwarded;
-        pauseResumeBtn.disabled = true;
-      } else if (state.pauseSource === 'rewound') {
+      if (state.pauseSource === 'rewound') {
         statusText.textContent = c.statusRewound;
         pauseResumeBtn.disabled = true;
       } else if (state.pauseSource === 'frozen') {
@@ -1279,6 +1368,9 @@ function applyState(state) {
         pauseResumeBtn.disabled = false;
       } else if (state.pauseSource === 'silent') {
         statusText.textContent = c.statusPausedSilent;
+        pauseResumeBtn.disabled = false;
+      } else if (state.pauseSource === 'ad') {
+        statusText.textContent = c.statusPausedAd;
         pauseResumeBtn.disabled = false;
       } else if (state.pauseSource === 'skipped') {
         statusText.textContent = c.statusPausedSkip;
@@ -1322,9 +1414,10 @@ function applyState(state) {
   statusText.textContent = c.statusReady;
   startBtn.disabled = false;
 
-  if (state.sessionStatus === 'incomplete' && Number(state.pendingChunksCount) > 0) {
+  const realPendingCount = getRealPendingItems().length;
+  if (realPendingCount > 0) {
     const savedSec = Number(state.lastRecordedTime) || Number(state.recordedUntil) || 0;
-    incompleteNotice.textContent = \`\${c.incompleteSavedPrefix} \${formatHMS(savedSec)}. \${state.pendingChunksCount} \${c.incompleteSavedMid}\`;
+    incompleteNotice.textContent = \`\${c.incompleteSavedPrefix} \${formatHMS(savedSec)}. \${realPendingCount} \${c.incompleteSavedMid}\`;
     incompleteNotice.classList.remove('hidden');
   }
 
@@ -1511,7 +1604,7 @@ retryPendingBtn.addEventListener('click', async () => {
     await refreshState();
     const c = t();
     if (resp && resp.ok) {
-      if (!pendingSessions.length) {
+      if (!getRealPendingItems().length) {
         lastPendingFeedback = { text: c.pendingAllDone, isErr: false };
       } else {
         lastPendingFeedback = {
