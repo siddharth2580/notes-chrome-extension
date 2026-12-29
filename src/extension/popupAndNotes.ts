@@ -402,6 +402,49 @@ export const POPUP_HTML = `<!doctype html>
         line-height: 1.4;
       }
 
+      .session-state {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 8px;
+        padding: 3px 9px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        border: 1px solid #2e2e2e;
+        background-color: #141414;
+        color: #a1a1aa;
+      }
+
+      .session-state .state-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background-color: #52525b;
+      }
+
+      .session-state.recording {
+        border-color: #7f1d1d;
+        background-color: #1a0b0b;
+        color: #fca5a5;
+      }
+
+      .session-state.recording .state-dot {
+        background-color: #dc2626;
+      }
+
+      .session-state.paused {
+        border-color: #5a4119;
+        background-color: #1b150c;
+        color: #fde68a;
+      }
+
+      .session-state.paused .state-dot {
+        background-color: #f59e0b;
+      }
+
       .actions {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -774,6 +817,10 @@ export const POPUP_HTML = `<!doctype html>
 
       <!-- Live Status & Timer -->
       <section class="card timer-panel">
+        <div id="sessionStateBadge" class="session-state" aria-live="polite">
+          <span class="state-dot" aria-hidden="true"></span>
+          <span id="sessionStateText">Idle</span>
+        </div>
         <div id="timerDisplay" class="timer">00:00:00</div>
         <div id="statusText" class="status-text">Ready to record active class tab.</div>
         <div id="incompleteNotice" class="incomplete-note hidden"></div>
@@ -832,6 +879,10 @@ export const POPUP_JS = `const UI_COPY = {
     statusPausedAd: 'Paused - Ad playing',
     statusPausedSkip: 'Paused - Break skipped (waiting for play)',
     statusForwarded: 'Skipped forward — continuing from new position.',
+    stateIdle: 'Idle',
+    stateRecording: 'Recording',
+    statePaused: 'Paused',
+    statusPausedRefresh: 'Paused - Page refreshed. Press play to continue.',
     statusRewound: 'Rewound — waiting to catch up to recorded point.',
     statusProcessing: 'Transcribing chunks & syncing to Saved Transcripts...',
     statusStopping: 'Finalizing verbatim transcript & syncing...',
@@ -894,6 +945,10 @@ export const POPUP_JS = `const UI_COPY = {
     statusPausedAd: 'Paused - Ad chal raha hai',
     statusPausedSkip: 'Paused - Break skip hua (play ka intezaar)',
     statusForwarded: 'Aage skip hua — nayi position se continue ho raha hai.',
+    stateIdle: 'Idle',
+    stateRecording: 'Recording',
+    statePaused: 'Paused',
+    statusPausedRefresh: 'Paused - Page refresh hua. Continue karne ke liye play karein.',
     statusRewound: 'Video peeche hua — record point tak catch up ka intezaar hai.',
     statusProcessing: 'Transcript chunks Saved Transcripts mein sync ho rahe hain...',
     statusStopping: 'Final verbatim transcript sync ho rahi hai...',
@@ -970,6 +1025,8 @@ const startBtn = document.getElementById('startBtn');
 const pauseResumeBtn = document.getElementById('pauseResumeBtn');
 const stopBtn = document.getElementById('stopBtn');
 const errorBox = document.getElementById('errorBox');
+const sessionStateBadge = document.getElementById('sessionStateBadge');
+const sessionStateText = document.getElementById('sessionStateText');
 
 let uiLang = 'en';
 let selectedNotesLang = 'hinglish';
@@ -1324,6 +1381,8 @@ function applyState(state) {
     stopTimerLoop();
     idleActions.classList.add('hidden');
     activeActions.classList.remove('hidden');
+    sessionStateBadge.className = 'session-state paused';
+    sessionStateText.textContent = c.statePaused;
     timerDisplay.textContent = '00:00:00';
     statusText.textContent = \`\${c.statusCountdown} \${state.countdownSeconds || 3}...\`;
     pauseResumeBtn.textContent = c.pauseBtn;
@@ -1340,6 +1399,8 @@ function applyState(state) {
     stopTimerLoop();
     idleActions.classList.add('hidden');
     activeActions.classList.remove('hidden');
+    sessionStateBadge.className = 'session-state paused';
+    sessionStateText.textContent = c.statePaused;
     timerDisplay.textContent = formatDuration((state.recordedUntil || 0) * 1000);
     statusText.textContent = c.statusWaiting;
     pauseResumeBtn.textContent = c.pauseBtn;
@@ -1359,10 +1420,15 @@ function applyState(state) {
     startTimerLoop();
 
     if (state.isPaused) {
+      sessionStateBadge.className = 'session-state paused';
+      sessionStateText.textContent = c.statePaused;
       pauseResumeBtn.textContent = c.resumeBtn;
       if (state.pauseSource === 'rewound') {
         statusText.textContent = c.statusRewound;
         pauseResumeBtn.disabled = true;
+      } else if (state.interruptedByRefresh || state.pauseSource === 'refresh') {
+        statusText.textContent = c.statusPausedRefresh;
+        pauseResumeBtn.disabled = false;
       } else if (state.pauseSource === 'frozen') {
         statusText.textContent = c.statusPausedFrozen;
         pauseResumeBtn.disabled = false;
@@ -1380,6 +1446,8 @@ function applyState(state) {
         pauseResumeBtn.disabled = false;
       }
     } else {
+      sessionStateBadge.className = 'session-state recording';
+      sessionStateText.textContent = c.stateRecording;
       pauseResumeBtn.textContent = c.pauseBtn;
       pauseResumeBtn.disabled = false;
       statusText.textContent =
@@ -1398,6 +1466,8 @@ function applyState(state) {
   idleActions.classList.remove('hidden');
   activeActions.classList.add('hidden');
   stopBtn.textContent = c.stopBtn;
+  sessionStateBadge.className = 'session-state';
+  sessionStateText.textContent = c.stateIdle;
 
   if (state.status === 'processing') {
     const ms = state.recordedUntil > 0 ? state.recordedUntil * 1000 : state.elapsedMs || 0;
@@ -1690,7 +1760,8 @@ startBtn.addEventListener('click', async () => {
 pauseResumeBtn.addEventListener('click', async () => {
   if (!currentState || !currentState.isRecording) return;
   const type = currentState.isPaused ? 'RESUME_RECORDING' : 'PAUSE_RECORDING';
-  const resp = await chrome.runtime.sendMessage({ type });
+  const payload = currentState.isPaused ? { type, showWidget: true } : { type };
+  const resp = await chrome.runtime.sendMessage(payload);
   if (resp && resp.ok) {
     applyState(resp.state);
   }

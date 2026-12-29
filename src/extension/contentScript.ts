@@ -19,6 +19,7 @@ export const CONTENT_JS = `(() => {
       statusPausedAd: 'Paused - Ad Playing',
       statusPausedSkip: 'Break Mode (Paused)',
       statusPausedManual: 'Paused',
+      statusPausedRefresh: 'Paused - Page Refreshed',
       statusRewound: 'Rewound',
       statusProcessing: (n) => (n > 0 ? \`Processing Chunk #\${n}\` : 'Processing Chunk'),
       btnPause: 'Pause',
@@ -71,7 +72,9 @@ export const CONTENT_JS = `(() => {
       keyPopSave: 'Save Key',
       keyMissing: 'Please enter your Google Gemini API key.',
       keyUpdated: 'Updated Google Gemini API key.',
-      recordedUpToPrefix: 'Recorded up to'
+      recordedUpToPrefix: 'Recorded up to',
+      pageRefreshedMsg: (ts) =>
+        \`Page was refreshed. Recorded up to \${ts}. Press play to continue.\`
     },
     hi: {
       countdownTitle: 'Recording shuru ho rahi hai',
@@ -88,6 +91,7 @@ export const CONTENT_JS = `(() => {
       statusPausedAd: 'Paused - Ad chal raha hai',
       statusPausedSkip: 'Break Mode (Paused)',
       statusPausedManual: 'Paused',
+      statusPausedRefresh: 'Paused - Page refresh hua',
       statusRewound: 'Peeche Kiya',
       statusProcessing: (n) => (n > 0 ? \`Chunk #\${n} process ho raha hai\` : 'Chunk process ho raha hai'),
       btnPause: 'Pause',
@@ -140,7 +144,9 @@ export const CONTENT_JS = `(() => {
       keyPopSave: 'Key Save Karein',
       keyMissing: 'Kripya apni Google Gemini API key daalein.',
       keyUpdated: 'Google Gemini API key update ho gayi.',
-      recordedUpToPrefix: 'Record hua'
+      recordedUpToPrefix: 'Record hua',
+      pageRefreshedMsg: (ts) =>
+        \`Page refresh ho gaya tha. \${ts} tak record ho chuka hai. Continue karne ke liye play karein.\`
     }
   };
 
@@ -189,7 +195,13 @@ export const CONTENT_JS = `(() => {
     recordedRanges: [],
     gaps: [],
     recordingEvents: [],
-    localMode: 'idle', // 'idle' | 'countdown' | 'waiting_for_play' | 'recording' | 'paused_video' | 'paused_frozen' | 'paused_silent' | 'paused_ad' | 'paused_skip' | 'paused_manual' | 'rewound' | 'processing' | 'finished'
+    localMode: 'idle', // 'idle' | 'countdown' | 'waiting_for_play' | 'recording' | 'paused_video' | 'paused_frozen' | 'paused_silent' | 'paused_ad' | 'paused_skip' | 'paused_manual' | 'paused_refresh' | 'rewound' | 'processing' | 'finished'
+
+    // Locked class metadata captured at Start (never overwritten by SPA navigation)
+    sessionTitle: '',
+    sessionOriginalTitle: '',
+    sessionSourceUrl: '',
+    sessionSourceHost: '',
 
     // Dragging & layout listeners
     dragging: false,
@@ -256,6 +268,271 @@ export const CONTENT_JS = `(() => {
         }
       }
       return best;
+    },
+
+    isElementVisible(el) {
+      if (!el || !el.getBoundingClientRect) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4) return false;
+      try {
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+          return false;
+        }
+      } catch (_) {}
+      return true;
+    },
+
+    readElementText(el) {
+      if (!el) return '';
+      const raw = typeof el.innerText === 'string' && el.innerText.trim()
+        ? el.innerText
+        : el.textContent || '';
+      return String(raw).replace(/\\s+/g, ' ').trim();
+    },
+
+    getHostBrand(sourceHost) {
+      const host = String(sourceHost || '').toLowerCase().replace(/^www\\./, '');
+      if (!host) return '';
+      const parts = host.split('.').filter(Boolean);
+      if (!parts.length) return '';
+      if (parts.length >= 3 && ['co', 'com', 'org', 'ac', 'edu', 'in'].includes(parts[parts.length - 2])) {
+        return parts[parts.length - 3];
+      }
+      return parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+    },
+
+    isGenericClassTitle(rawTitle, sourceHost) {
+      const t = String(rawTitle || '').trim();
+      if (!t || t.length < 2) return true;
+      const lower = t.toLowerCase();
+      const genericExact = new Set([
+        'online class',
+        'online class transcript',
+        'untitled',
+        'untitled class',
+        'recorded lecture',
+        'home',
+        'dashboard',
+        'course',
+        'courses',
+        'lesson',
+        'lecture',
+        'player',
+        'video',
+        'watch',
+        'live',
+        'class',
+        'youtube',
+        'udemy',
+        'coursera',
+        'unacademy',
+        'physics wallah',
+        'pw',
+        'accio',
+        'acciojob',
+        'vimeo',
+        'zoom',
+        'google meet',
+        'google drive',
+        'microsoft teams',
+        'khan academy',
+        'edx',
+        'loom',
+        'classplus',
+        'teachmint',
+        'graphy'
+      ]);
+      if (genericExact.has(lower)) return true;
+      const host = String(sourceHost || '').toLowerCase().replace(/^www\\./, '');
+      if (host && lower === host) return true;
+      const brand = this.getHostBrand(host);
+      const compactLower = lower.replace(/[^a-z0-9]/g, '');
+      if (brand && brand.length >= 3 && compactLower === brand.replace(/[^a-z0-9]/g, '')) return true;
+      return false;
+    },
+
+    cleanClassTitle(rawTitle, sourceHost) {
+      let title = String(rawTitle || '').replace(/\\s+/g, ' ').trim();
+      if (!title) return '';
+      // Remove leading notification counts like "(3) "
+      title = title.replace(/^\\(\\d+\\)\\s+/, '').trim();
+      // Remove known site suffixes
+      const knownSuffix = /\\s*[-|–—·]\\s*(YouTube|Udemy|Coursera|Unacademy|Physics\\s*Wallah|PW|Khan\\s*Academy|edX|Vimeo|Google\\s*Drive|Zoom|Microsoft\\s*Teams|Google\\s*Meet|Loom|Wistia|Hotstar|Classplus|Teachmint|Graphy|Skillshare|Udacity|Pluralsight|MasterClass|Byju'?s|Vedantu|Toppr|Adda247|Testbook|Allen|Aakash|UpGrad|Scaler|Coding\\s*Ninjas|Apna\\s*College|CodeWithHarry|freeCodeCamp|Twitch|Dailymotion|AccioJob|Accio)\\s*$/i;
+      for (let i = 0; i < 2; i++) {
+        const next = title.replace(knownSuffix, '').trim();
+        if (next && next !== title) {
+          title = next;
+        } else {
+          break;
+        }
+      }
+      // Remove trailing " | SiteName" or " - SiteName" when short brand-like suffix or matches host
+      const brand = this.getHostBrand(sourceHost).replace(/[^a-z0-9]/g, '');
+      const parts = title.split(/\\s+[-|–—]\\s+/);
+      if (parts.length >= 2) {
+        const last = parts[parts.length - 1].trim();
+        const lastCompact = last.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const rest = parts.slice(0, -1).join(' - ').trim();
+        const matchesHost = Boolean(
+          brand &&
+          brand.length >= 3 &&
+          (lastCompact === brand || lastCompact.includes(brand) || brand.includes(lastCompact))
+        );
+        const looksLikeSiteSuffix =
+          last.length > 0 &&
+          last.length <= 28 &&
+          !/\\b(part|lec|lecture|class|ep|episode|ch|chapter|unit|module|day|session|vol|live|\\d+)\\b/i.test(last);
+        if (rest.length >= 3 && (matchesHost || looksLikeSiteSuffix)) {
+          title = rest;
+        }
+      }
+      title = title.replace(/\\s+/g, ' ').trim();
+      if (title.length > 120) {
+        title = title.slice(0, 120).trim();
+      }
+      return title;
+    },
+
+    findVisibleHeadingNearVideo(videoEl) {
+      if (!videoEl || !videoEl.getBoundingClientRect) return '';
+      const vRect = videoEl.getBoundingClientRect();
+      const vCenterX = vRect.left + vRect.width / 2;
+      const vCenterY = vRect.top + vRect.height / 2;
+
+      const pickFromContainer = (container, tagName) => {
+        if (!container || !container.querySelectorAll) return '';
+        const nodes = Array.from(container.querySelectorAll(tagName));
+        let bestText = '';
+        let bestScore = Infinity;
+        for (const el of nodes) {
+          if (this.hostEl && (el === this.hostEl || this.hostEl.contains(el))) continue;
+          if (!this.isElementVisible(el)) continue;
+          const text = this.readElementText(el);
+          if (!text || text.length < 2) continue;
+          const r = el.getBoundingClientRect();
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          const dist = Math.hypot(cx - vCenterX, cy - vCenterY);
+          // Prefer headings above or very close to the player
+          const score = r.bottom <= vRect.bottom + 140 ? dist : dist + 400;
+          if (score < bestScore) {
+            bestScore = score;
+            bestText = text;
+          }
+        }
+        return bestText;
+      };
+
+      // Walk up ancestors around the <video> first
+      let node = videoEl.parentElement;
+      for (let depth = 0; depth < 6 && node && node !== document.body; depth++, node = node.parentElement) {
+        const h1 = pickFromContainer(node, 'h1');
+        if (h1) return h1;
+      }
+      node = videoEl.parentElement;
+      for (let depth = 0; depth < 6 && node && node !== document.body; depth++, node = node.parentElement) {
+        const h2 = pickFromContainer(node, 'h2');
+        if (h2) return h2;
+      }
+      return '';
+    },
+
+    findVisibleHeaderHeading(tagName) {
+      const containers = [
+        ...Array.from(document.querySelectorAll('header, [role="banner"], main header, [class*="lesson-header" i], [class*="lecture-header" i], [class*="video-header" i], [class*="player-header" i], [class*="class-header" i]')),
+        document.querySelector('main'),
+        document.body
+      ].filter(Boolean);
+
+      for (const container of containers) {
+        const nodes = Array.from(container.querySelectorAll(tagName));
+        for (const el of nodes) {
+          if (this.hostEl && (el === this.hostEl || this.hostEl.contains(el))) continue;
+          if (!this.isElementVisible(el)) continue;
+          const text = this.readElementText(el);
+          if (text && text.length >= 2) return text;
+        }
+      }
+      return '';
+    },
+
+    captureClassTitleAndSource(forceFresh = false) {
+      if (!forceFresh && this.sessionTitle) {
+        return {
+          title: this.sessionTitle,
+          originalTitle: this.sessionOriginalTitle || this.sessionTitle,
+          sourceUrl: this.sessionSourceUrl,
+          sourceHost: this.sessionSourceHost
+        };
+      }
+
+      const sourceUrl = String(window.location.href || '').trim();
+      const sourceHost = String(window.location.hostname || '')
+        .trim()
+        .replace(/^www\\./i, '');
+      const isYouTube = /(^|\\.)youtube\\.com$|(^|\\.)youtu\\.be$/i.test(sourceHost);
+      const docTitleRaw = String(document.title || '').trim();
+
+      let candidate = '';
+
+      // (a) YouTube: h1.ytd-watch-metadata / #title h1 / meta[name="title"]
+      if (isYouTube) {
+        const ytSelectors = [
+          'h1.ytd-watch-metadata yt-formatted-string',
+          'h1.ytd-watch-metadata',
+          '#title h1 yt-formatted-string',
+          '#title h1'
+        ];
+        for (const sel of ytSelectors) {
+          const el = document.querySelector(sel);
+          if (el && this.isElementVisible(el)) {
+            const text = this.readElementText(el);
+            if (text) {
+              candidate = text;
+              break;
+            }
+          }
+        }
+        if (!candidate) {
+          const metaEl = document.querySelector('meta[name="title"]');
+          const metaContent = metaEl && metaEl.getAttribute('content');
+          if (metaContent && metaContent.trim()) {
+            candidate = metaContent.trim();
+          }
+        }
+      }
+
+      // (b) Any site: first visible h1, then h2, near <video> or in page header
+      if (!candidate) {
+        const primaryVideo = this.trackedVideo || this.findPrimaryVideo();
+        candidate =
+          this.findVisibleHeadingNearVideo(primaryVideo) ||
+          this.findVisibleHeaderHeading('h1') ||
+          this.findVisibleHeaderHeading('h2');
+      }
+
+      // (c) Otherwise document.title
+      if (!candidate) {
+        candidate = docTitleRaw;
+      }
+
+      let cleaned = this.cleanClassTitle(candidate, sourceHost);
+      if (this.isGenericClassTitle(cleaned, sourceHost)) {
+        const docCleaned = this.cleanClassTitle(docTitleRaw, sourceHost);
+        if (!this.isGenericClassTitle(docCleaned, sourceHost)) {
+          cleaned = docCleaned;
+        } else {
+          cleaned = 'Online Class';
+        }
+      }
+
+      return {
+        title: cleaned,
+        originalTitle: cleaned,
+        sourceUrl,
+        sourceHost
+      };
     },
 
     sendMsg(payload) {
@@ -425,7 +702,8 @@ export const CONTENT_JS = `(() => {
         this.localMode !== 'paused_frozen' &&
         this.localMode !== 'paused_silent' &&
         this.localMode !== 'paused_ad' &&
-        this.localMode !== 'paused_manual'
+        this.localMode !== 'paused_manual' &&
+        this.localMode !== 'paused_refresh'
       ) {
         return;
       }
@@ -716,6 +994,34 @@ export const CONTENT_JS = `(() => {
         return;
       }
 
+      if (self.localMode === 'paused_refresh') {
+        const current = self.getVideoCurrentTime(v);
+        if (current < self.recordedUntil - REWIND_TOLERANCE_SEC) {
+          self.enterRewoundMode(current);
+          return;
+        }
+        if (current >= self.recordedUntil - REWIND_RESUME_TOLERANCE_SEC) {
+          const closed = self.closeGap(current, true);
+          if (current > self.recordedUntil) {
+            self.recordedUntil = current;
+          }
+          self.openRecordedSegment(current);
+          self.localMode = 'recording';
+          self.lastObservedVideoTime = current;
+          self.lastObservedWallAt = Date.now();
+          self.sendMsg({
+            type: 'RESUME_RECORDING',
+            recordedUntil: self.recordedUntil,
+            videoTime: current,
+            recordedRanges: self.recordedRanges,
+            gaps: self.gaps,
+            recordingEvents: self.recordingEvents
+          });
+          self.renderAll(Boolean(closed));
+        }
+        return;
+      }
+
       if (
         self.localMode === 'paused_video' ||
         self.localMode === 'paused_frozen' ||
@@ -917,7 +1223,8 @@ export const CONTENT_JS = `(() => {
           this.localMode === 'paused_video' ||
           this.localMode === 'paused_frozen' ||
           this.localMode === 'paused_silent' ||
-          this.localMode === 'paused_manual') &&
+          this.localMode === 'paused_manual' ||
+          this.localMode === 'paused_refresh') &&
         Math.abs(current - this.recordedUntil) <= FORWARD_TOLERANCE_SEC
       ) {
         return;
@@ -2068,6 +2375,23 @@ export const CONTENT_JS = `(() => {
         return;
       }
 
+      if (this.localMode === 'paused_refresh') {
+        badge.classList.add('paused');
+        badge.textContent = c.statusPausedRefresh;
+        this.els.pauseResumeBtn.textContent = c.btnResume;
+        this.els.pauseResumeBtn.disabled = false;
+        this.els.stopBtn.textContent = c.btnStopSave;
+        this.els.stopBtn.disabled = false;
+        if (!preserveOverlay) {
+          this.showOverlay({
+            variant: 'warning',
+            eyebrow: c.statusPausedRefresh,
+            msg: c.pageRefreshedMsg(this.formatHMS(this.recordedUntil))
+          });
+        }
+        return;
+      }
+
       if (this.localMode === 'paused_manual') {
         badge.classList.add('paused');
         badge.textContent = c.statusPausedManual;
@@ -2111,7 +2435,9 @@ export const CONTENT_JS = `(() => {
         this.clearCountdownTimer();
         this.localMode = 'processing';
       } else if (nextState.isRecording && nextState.isPaused) {
-        if (nextState.pauseSource === 'skipped' || this.skipMode) {
+        if (nextState.interruptedByRefresh || nextState.pauseSource === 'refresh') {
+          this.localMode = 'paused_refresh';
+        } else if (nextState.pauseSource === 'skipped' || this.skipMode) {
           this.localMode = 'paused_skip';
         } else if (nextState.pauseSource === 'manual') {
           this.localMode = 'paused_manual';
@@ -2132,7 +2458,7 @@ export const CONTENT_JS = `(() => {
         }
       }
 
-      this.renderAll(true);
+      this.renderAll(this.localMode === 'paused_refresh' ? false : true);
     },
 
     startLoops() {
@@ -2159,6 +2485,12 @@ export const CONTENT_JS = `(() => {
 
           if (this.localMode === 'waiting_for_play' && this.isVideoActuallyPlaying(v)) {
             this.beginRecordingFromVideo(v);
+          } else if (this.localMode === 'paused_refresh' && this.isVideoActuallyPlaying(v)) {
+            if (current >= this.recordedUntil - REWIND_RESUME_TOLERANCE_SEC) {
+              this.onVideoPlaying();
+            } else if (current < this.recordedUntil - REWIND_TOLERANCE_SEC) {
+              this.enterRewoundMode(current);
+            }
           } else if (this.localMode === 'recording') {
             if (!v.paused && !v.ended) {
               const maxLegitAdvance = Math.max(FORWARD_TOLERANCE_SEC, dtSec * rate + 2.5);
@@ -2181,8 +2513,11 @@ export const CONTENT_JS = `(() => {
         this.updateLiveDisplays();
       }, 250);
 
-      // Watch for video elements appearing, changing, or reloading
+      // Watch for video elements appearing, changing, detaching, or reloading
       const scanVideo = () => {
+        if (this.trackedVideo && !this.trackedVideo.isConnected) {
+          this.unbindVideo();
+        }
         const video = this.findPrimaryVideo();
         if (video && video !== this.trackedVideo) {
           this.bindVideo(video);
@@ -2224,6 +2559,10 @@ export const CONTENT_JS = `(() => {
         this.eventsOpen = false;
         this.openGap = null;
         this.activeSegmentStart = null;
+        this.sessionTitle = '';
+        this.sessionOriginalTitle = '';
+        this.sessionSourceUrl = '';
+        this.sessionSourceHost = '';
         this.localMode = 'idle';
       };
 
@@ -2245,6 +2584,27 @@ export const CONTENT_JS = `(() => {
       this.lang = state && state.uiLanguage === 'hi' ? 'hi' : 'en';
       this.recordedUntil =
         state && typeof state.recordedUntil === 'number' ? state.recordedUntil : 0;
+
+      // Lock session title/source captured at Start so SPA navigation cannot overwrite it
+      const stateTitle =
+        (state && (state.originalTitle || state.title || state.tabTitle)) || '';
+      if (!this.sessionTitle) {
+        if (stateTitle && !this.isGenericClassTitle(stateTitle, state && state.sourceHost)) {
+          this.sessionTitle = this.cleanClassTitle(stateTitle, state && state.sourceHost) || stateTitle;
+          this.sessionOriginalTitle = this.sessionTitle;
+          this.sessionSourceUrl = (state && state.sourceUrl) || String(window.location.href || '');
+          this.sessionSourceHost =
+            (state && state.sourceHost) ||
+            String(window.location.hostname || '').replace(/^www\\./i, '');
+        } else {
+          const captured = this.captureClassTitleAndSource(true);
+          this.sessionTitle = (stateTitle && stateTitle !== 'Online Class') ? stateTitle : captured.title;
+          this.sessionOriginalTitle = this.sessionTitle;
+          this.sessionSourceUrl = (state && state.sourceUrl) || captured.sourceUrl;
+          this.sessionSourceHost = (state && state.sourceHost) || captured.sourceHost;
+        }
+      }
+
       this.isSeeking = false;
       this.skipMode = false;
       this.pendingChunksCount = (state && state.pendingChunksCount) || 0;
@@ -2267,6 +2627,9 @@ export const CONTENT_JS = `(() => {
       } else if (state && state.status === 'waiting_for_play') {
         this.localMode = 'waiting_for_play';
         this.renderAll();
+      } else if (state && (state.interruptedByRefresh || state.pauseSource === 'refresh')) {
+        this.localMode = 'paused_refresh';
+        this.renderAll(false);
       } else {
         this.applyExternalState(state);
       }
@@ -2277,6 +2640,12 @@ export const CONTENT_JS = `(() => {
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || message.target !== 'content') return false;
+
+    if (message.type === 'CAPTURE_CLASS_TITLE') {
+      const captured = controller.captureClassTitleAndSource(Boolean(message.forceFresh));
+      sendResponse({ ok: true, ...captured });
+      return false;
+    }
 
     if (message.type === 'INIT_WIDGET') {
       controller.init(message.state);
@@ -2407,5 +2776,20 @@ export const CONTENT_JS = `(() => {
 
     return false;
   });
+
+  // On page load (including tab refresh / SPA navigation), check if this tab has an active/paused session
+  try {
+    chrome.runtime.sendMessage({ type: 'GET_ACTIVE_TAB_SESSION' }, (resp) => {
+      if (chrome.runtime.lastError) return;
+      if (resp && resp.ok && resp.active && resp.state) {
+        if (!controller.state || controller.localMode === 'idle') {
+          const nextState = resp.interruptedByRefresh
+            ? { ...resp.state, interruptedByRefresh: true, pauseSource: 'refresh' }
+            : resp.state;
+          controller.init(nextState);
+        }
+      }
+    });
+  } catch (_) {}
 })();
 `;

@@ -91,8 +91,17 @@ export const WEBSITE_BRIDGE_JS = `(function () {
 
     const syncedIds = [];
     for (const rec of list) {
+      const resolvedTitle =
+        (typeof rec.originalTitle === 'string' && rec.originalTitle.trim()) ||
+        (typeof rec.title === 'string' && rec.title.trim()) ||
+        (typeof rec.tabTitle === 'string' && rec.tabTitle.trim()) ||
+        '';
       const cleanRecord = {
         ...rec,
+        title: resolvedTitle || rec.title || '',
+        originalTitle: resolvedTitle || rec.originalTitle || '',
+        sourceUrl: typeof rec.sourceUrl === 'string' ? rec.sourceUrl : '',
+        sourceHost: typeof rec.sourceHost === 'string' ? rec.sourceHost : '',
         source: 'extension'
       };
       await saveToWebsiteStorage(cleanRecord);

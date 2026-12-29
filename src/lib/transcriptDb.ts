@@ -44,7 +44,11 @@ export interface TranscriptBlock {
 export interface SavedTranscriptRecord {
   id: string;
   title: string;
+  originalTitle?: string;
+  customTitle?: string;
   tabTitle: string;
+  sourceUrl?: string;
+  sourceHost?: string;
   createdAt: string;
   durationSeconds: number;
   provider: string;
@@ -185,15 +189,46 @@ function normalizeRecord(raw: unknown): SavedTranscriptRecord | null {
       ? item.status
       : undefined;
 
-  return {
-    id,
-    title:
-      typeof item.title === 'string' && item.title.trim()
-        ? item.title.trim()
+  const sourceUrl =
+    typeof item.sourceUrl === 'string' && item.sourceUrl.trim()
+      ? item.sourceUrl.trim()
+      : undefined;
+  const rawHost =
+    typeof item.sourceHost === 'string' && item.sourceHost.trim()
+      ? item.sourceHost.trim().replace(/^www\./i, '')
+      : undefined;
+  const sourceHost = rawHost || deriveHostFromUrl(sourceUrl);
+
+  const rawBaseTitle =
+    typeof item.title === 'string' && item.title.trim()
+      ? item.title.trim()
+      : typeof item.originalTitle === 'string' && item.originalTitle.trim()
+        ? item.originalTitle.trim()
         : typeof item.tabTitle === 'string' && item.tabTitle.trim()
           ? item.tabTitle.trim()
-          : 'Online Class Transcript',
+          : '';
+  const baseTitle = isGenericDisplayTitle(rawBaseTitle, sourceHost) ? '' : rawBaseTitle;
+  const rawOrigTitle =
+    typeof item.originalTitle === 'string' && item.originalTitle.trim()
+      ? item.originalTitle.trim()
+      : rawBaseTitle;
+  const originalTitle =
+    rawOrigTitle && !isGenericDisplayTitle(rawOrigTitle, sourceHost)
+      ? rawOrigTitle
+      : undefined;
+  const customTitle =
+    typeof item.customTitle === 'string' && item.customTitle.trim()
+      ? item.customTitle.trim()
+      : undefined;
+
+  return {
+    id,
+    title: baseTitle,
+    originalTitle,
+    customTitle,
     tabTitle: typeof item.tabTitle === 'string' ? item.tabTitle : '',
+    sourceUrl,
+    sourceHost,
     createdAt:
       typeof item.createdAt === 'string' && item.createdAt
         ? item.createdAt
@@ -370,6 +405,121 @@ export async function saveManyTranscripts(records: unknown[]): Promise<void> {
   } catch {
     // localStorage copy still persisted
   }
+}
+
+export function deriveHostFromUrl(rawUrl?: string): string | undefined {
+  const s = String(rawUrl || '').trim();
+  if (!s) return undefined;
+  try {
+    if (/^https?:\/\//i.test(s)) {
+      return new URL(s).hostname.replace(/^www\./i, '');
+    }
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(s)) {
+      return s.split('/')[0].replace(/^www\./i, '');
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return undefined;
+}
+
+function getHostBrand(sourceHost?: string): string {
+  const host = String(sourceHost || '').toLowerCase().replace(/^www\./, '');
+  if (!host) return '';
+  const parts = host.split('.').filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.length >= 3 && ['co', 'com', 'org', 'ac', 'edu', 'in'].includes(parts[parts.length - 2])) {
+    return parts[parts.length - 3];
+  }
+  return parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+}
+
+export function isGenericDisplayTitle(raw?: string, sourceHost?: string): boolean {
+  const t = String(raw || '').trim();
+  if (!t || t.length < 2) return true;
+  const lower = t.toLowerCase();
+  const genericExact = new Set([
+    'online class',
+    'online class transcript',
+    'untitled',
+    'untitled class',
+    'recorded lecture',
+    'home',
+    'dashboard',
+    'course',
+    'courses',
+    'lesson',
+    'lecture',
+    'player',
+    'video',
+    'watch',
+    'live',
+    'class',
+    'youtube',
+    'udemy',
+    'coursera',
+    'unacademy',
+    'physics wallah',
+    'pw',
+    'accio',
+    'acciojob',
+    'vimeo',
+    'zoom',
+    'google meet',
+    'google drive',
+    'microsoft teams',
+    'khan academy',
+    'edx',
+    'loom',
+    'classplus',
+    'teachmint',
+    'graphy',
+  ]);
+  if (genericExact.has(lower)) return true;
+  const host = String(sourceHost || '').toLowerCase().replace(/^www\./, '');
+  if (host && lower === host) return true;
+  const brand = getHostBrand(host);
+  const compactLower = lower.replace(/[^a-z0-9]/g, '');
+  if (brand && brand.length >= 3 && compactLower === brand.replace(/[^a-z0-9]/g, '')) return true;
+  return false;
+}
+
+export function getDisplayTitle(
+  record: SavedTranscriptRecord,
+  untitledFallback = 'Untitled class',
+): string {
+  if (record.customTitle && record.customTitle.trim()) {
+    return record.customTitle.trim();
+  }
+  const host = record.sourceHost || deriveHostFromUrl(record.sourceUrl);
+  for (const candidate of [record.title, record.originalTitle, record.tabTitle]) {
+    if (candidate && candidate.trim() && !isGenericDisplayTitle(candidate, host)) {
+      return candidate.trim();
+    }
+  }
+  return untitledFallback;
+}
+
+export function getRecordSourceHost(record: SavedTranscriptRecord): string {
+  return record.sourceHost || deriveHostFromUrl(record.sourceUrl) || '';
+}
+
+export async function renameTranscript(
+  id: string,
+  customTitle: string | null,
+): Promise<SavedTranscriptRecord | null> {
+  const all = await getAllTranscripts();
+  const existing = all.find((r) => r.id === id);
+  if (!existing) return null;
+
+  const trimmed = customTitle ? customTitle.trim() : '';
+  const updated: SavedTranscriptRecord = {
+    ...existing,
+    originalTitle: existing.originalTitle || (existing.title ? existing.title : undefined),
+    customTitle: trimmed ? trimmed : undefined,
+  };
+  await saveTranscript(updated);
+  return updated;
 }
 
 export async function deleteTranscript(id: string): Promise<void> {
@@ -553,14 +703,16 @@ export function formatTranscriptPlainText(
   const body = includeNotRecorded
     ? record.transcript.trim()
     : stripNotRecordedMarkers(record.transcript);
-  const header = [
-    record.title || record.tabTitle || 'Lecture Transcript',
+  const host = getRecordSourceHost(record);
+  const headerLines = [
+    getDisplayTitle(record),
+    ...(host ? [`Source: ${host}`] : []),
     `Date: ${new Date(record.createdAt).toLocaleString()}`,
     `Duration: ${formatSecondsClock(record.durationSeconds)}`,
     '------------------------------------------------------------',
     '',
-  ].join('\n');
-  return `${header}${body}\n`;
+  ];
+  return `${headerLines.join('\n')}${body}\n`;
 }
 
 export function countTranscriptWords(transcript: string): number {

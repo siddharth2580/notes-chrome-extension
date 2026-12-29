@@ -7,6 +7,8 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Pencil,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -20,7 +22,10 @@ import {
   deleteTranscript,
   formatSecondsClock,
   formatTranscriptPlainText,
+  getDisplayTitle,
+  getRecordSourceHost,
   parseTranscriptBlocks,
+  renameTranscript,
   stripNotRecordedMarkers,
   type RecordingGap,
   type SavedTranscriptRecord,
@@ -108,12 +113,15 @@ export function SavedTranscripts({
   onDownloadExtension,
 }: SavedTranscriptsProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [listSearchQuery, setListSearchQuery] = useState('');
   const [copiedFull, setCopiedFull] = useState(false);
   const [copiedAndOpening, setCopiedAndOpening] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [mobileReaderOpen, setMobileReaderOpen] = useState(syncedNotice);
   const [includeNotRecorded, setIncludeNotRecorded] = useState(true);
   const [infoPanelOpen, setInfoPanelOpen] = useState(true);
+  const [editingTarget, setEditingTarget] = useState<{ id: string; area: 'list' | 'reader' } | null>(null);
+  const [editingTitleValue, setEditingTitleValue] = useState('');
 
   useEffect(() => {
     if (syncedNotice) {
@@ -148,6 +156,17 @@ export function SavedTranscripts({
     };
   }, [mobileReaderOpen]);
 
+  const filteredRecords = useMemo(() => {
+    const q = listSearchQuery.trim().toLowerCase();
+    if (!q) return records;
+    return records.filter((rec) => {
+      const display = getDisplayTitle(rec, copy.untitledClassLabel).toLowerCase();
+      const orig = (rec.originalTitle || rec.title || '').toLowerCase();
+      const host = getRecordSourceHost(rec).toLowerCase();
+      return display.includes(q) || orig.includes(q) || host.includes(q);
+    });
+  }, [records, listSearchQuery, copy.untitledClassLabel]);
+
   const activeRecord = useMemo(() => {
     if (!records.length) return null;
     return records.find((r) => r.id === selectedId) || records[0];
@@ -161,6 +180,36 @@ export function SavedTranscripts({
   useEffect(() => {
     setInfoPanelOpen(true);
   }, [activeRecord?.id]);
+
+  function startEditingTitle(rec: SavedTranscriptRecord, area: 'list' | 'reader') {
+    setEditingTarget({ id: rec.id, area });
+    setEditingTitleValue(getDisplayTitle(rec, copy.untitledClassLabel));
+  }
+
+  function cancelEditingTitle() {
+    setEditingTarget(null);
+    setEditingTitleValue('');
+  }
+
+  async function saveEditedTitle(rec: SavedTranscriptRecord) {
+    const trimmed = editingTitleValue.trim();
+    if (!trimmed) {
+      cancelEditingTitle();
+      return;
+    }
+    const original = (rec.originalTitle || rec.title || '').trim();
+    await renameTranscript(rec.id, original && trimmed === original ? null : trimmed);
+    cancelEditingTitle();
+    await onRefreshRecords(rec.id);
+  }
+
+  async function handleResetTitle(rec: SavedTranscriptRecord) {
+    await renameTranscript(rec.id, null);
+    if (editingTarget && editingTarget.id === rec.id) {
+      cancelEditingTitle();
+    }
+    await onRefreshRecords(rec.id);
+  }
 
   const blocks = useMemo(
     () => parseTranscriptBlocks(activeRecord?.transcript || ''),
@@ -226,12 +275,13 @@ export function SavedTranscripts({
   function handleDownloadTxt() {
     if (!activeRecord) return;
     const content = formatTranscriptPlainText(activeRecord, includeNotRecorded);
+    const displayTitle = getDisplayTitle(activeRecord, copy.untitledClassLabel);
     const slug =
-      (activeRecord.title || 'lecture-transcript')
+      (displayTitle || 'untitled-class')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
-        .slice(0, 50) || 'lecture-transcript';
+        .slice(0, 60) || 'untitled-class';
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -318,58 +368,168 @@ export function SavedTranscripts({
           {/* LEFT SIDEBAR: Saved Class Transcripts List (shown first on mobile/tablet) */}
           <aside className="min-w-0 lg:sticky lg:top-24 lg:col-span-4 xl:col-span-3">
             <div className="overflow-hidden rounded-[12px] border border-[#262626] bg-[#141414]">
-              <div className="border-b border-[#262626] px-4 py-3.5">
-                <span className="text-xs font-semibold tracking-[0.12em] text-[#a1a1aa] uppercase">
+              <div className="space-y-2.5 border-b border-[#262626] px-4 py-3.5">
+                <span className="block text-xs font-semibold tracking-[0.12em] text-[#a1a1aa] uppercase">
                   {copy.historyTitle}
                 </span>
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#71717a]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={listSearchQuery}
+                    onChange={(e) => setListSearchQuery(e.target.value)}
+                    placeholder={copy.historySearchPlaceholder}
+                    className="w-full rounded-[7px] border border-[#262626] bg-[#0b0b0b] py-1.5 pr-7 pl-8 text-xs text-white placeholder-[#71717a] outline-none transition-colors focus:border-[#52525b]"
+                  />
+                  {listSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setListSearchQuery('')}
+                      aria-label={copy.clearSearch}
+                      className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer p-1 text-[#71717a] hover:text-white"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="divide-y divide-[#222222] lg:max-h-[72vh] lg:overflow-y-auto">
-                {records.map((rec) => {
-                  const isSelected = rec.id === activeRecord.id;
-                  return (
-                    <div
-                      key={rec.id}
-                      className={`p-4 transition-colors ${
-                        isSelected
-                          ? 'bg-[#1a1a1a] lg:border-l-2 lg:border-l-white'
-                          : 'hover:bg-[#171717]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectId(rec.id);
-                          setConfirmDeleteId(null);
-                          setSearchQuery('');
-                          setMobileReaderOpen(true);
-                        }}
-                        className="min-h-[44px] w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                {filteredRecords.length === 0 ? (
+                  <div className="px-4 py-6 text-center text-xs text-[#71717a]">
+                    {copy.noMatchesText}
+                  </div>
+                ) : (
+                  filteredRecords.map((rec) => {
+                    const isSelected = rec.id === activeRecord.id;
+                    const displayTitle = getDisplayTitle(rec, copy.untitledClassLabel);
+                    const sourceHost = getRecordSourceHost(rec);
+                    const isEditingList =
+                      editingTarget?.id === rec.id && editingTarget.area === 'list';
+                    const isCustomized = Boolean(rec.customTitle && rec.customTitle.trim());
+                    return (
+                      <div
+                        key={rec.id}
+                        className={`p-4 transition-colors ${
+                          isSelected
+                            ? 'bg-[#1a1a1a] lg:border-l-2 lg:border-l-white'
+                            : 'hover:bg-[#171717]'
+                        }`}
                       >
-                        <div className="line-clamp-2 break-words text-[15px] font-semibold leading-snug text-white">
-                          {rec.title || rec.tabTitle}
-                        </div>
-                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-[#a1a1aa] tabular-nums">
-                          <span>
-                            {new Date(rec.createdAt).toLocaleDateString(undefined, {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                            })}
-                          </span>
-                          {rec.durationSeconds > 0 && (
-                            <>
-                              <span>·</span>
-                              <span className="inline-flex items-center gap-1">
-                                <Clock className="h-3 w-3" aria-hidden="true" />
-                                {formatSecondsClock(rec.durationSeconds)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </button>
+                        {isEditingList ? (
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={editingTitleValue}
+                              autoFocus
+                              onChange={(e) => setEditingTitleValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  saveEditedTitle(rec);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  cancelEditingTitle();
+                                }
+                              }}
+                              className="w-full rounded-[7px] border border-[#52525b] bg-[#0b0b0b] px-2.5 py-1.5 text-[14px] font-medium text-white outline-none focus:border-white"
+                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => saveEditedTitle(rec)}
+                                className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-[6px] bg-white px-2.5 py-1 text-xs font-semibold text-[#0b0b0b] hover:bg-[#e4e4e7]"
+                              >
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                                <span>{copy.saveTitleLabel}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={cancelEditingTitle}
+                                className="inline-flex min-h-[32px] cursor-pointer items-center rounded-[6px] border border-[#2e2e2e] px-2.5 py-1 text-xs text-[#a1a1aa] hover:text-white"
+                              >
+                                {copy.cancelLabel}
+                              </button>
+                              {isCustomized && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleResetTitle(rec)}
+                                  className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 px-1.5 text-[11px] text-[#71717a] hover:text-white"
+                                >
+                                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                                  <span>{copy.resetTitleLabel}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectId(rec.id);
+                                setConfirmDeleteId(null);
+                                setSearchQuery('');
+                                setMobileReaderOpen(true);
+                              }}
+                              className="min-h-[44px] min-w-0 flex-1 cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                            >
+                              <div className="line-clamp-2 break-words text-[15px] font-semibold leading-snug text-white">
+                                {displayTitle}
+                              </div>
+                              {sourceHost && (
+                                <div className="mt-0.5 truncate text-[12px] text-[#71717a]">
+                                  {sourceHost}
+                                </div>
+                              )}
+                              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-[#a1a1aa] tabular-nums">
+                                <span>
+                                  {new Date(rec.createdAt).toLocaleDateString(undefined, {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    year: 'numeric',
+                                  })}
+                                </span>
+                                {rec.durationSeconds > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="inline-flex items-center gap-1">
+                                      <Clock className="h-3 w-3" aria-hidden="true" />
+                                      {formatSecondsClock(rec.durationSeconds)}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startEditingTitle(rec, 'list');
+                              }}
+                              aria-label={`${copy.renameTitleAria}: ${displayTitle}`}
+                              title={copy.renameTitleAria}
+                              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[#71717a] transition-colors hover:bg-[#222222] hover:text-white"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+                        {!isEditingList && isCustomized && (
+                          <button
+                            type="button"
+                            onClick={() => handleResetTitle(rec)}
+                            className="mt-1 inline-flex cursor-pointer items-center gap-1 text-[11px] text-[#71717a] transition-colors hover:text-white"
+                          >
+                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            <span>{copy.resetTitleLabel}</span>
+                          </button>
+                        )}
 
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
                             className={`inline-flex items-center rounded-[5px] border px-2 py-0.5 text-[11px] font-medium ${
@@ -408,7 +568,7 @@ export function SavedTranscripts({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(rec.id)}
-                            aria-label={`${copy.deleteLabel} ${rec.title}`}
+                            aria-label={`${copy.deleteLabel} ${displayTitle}`}
                             className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 px-2 text-xs text-[#71717a] transition-colors hover:text-[#fca5a5]"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -418,7 +578,8 @@ export function SavedTranscripts({
                       </div>
                     </div>
                   );
-                })}
+                })
+                )}
               </div>
             </div>
           </aside>
@@ -447,10 +608,87 @@ export function SavedTranscripts({
               {/* Lecture Metadata & Action Bar */}
               <div className="border-b border-[#262626] px-4 py-5 sm:px-6">
                 <div className="flex flex-col justify-between gap-5 xl:flex-row xl:items-start">
-                  <div className="min-w-0">
-                    <h2 className="break-words text-xl font-semibold leading-snug tracking-[-0.015em] text-white sm:text-2xl">
-                      {activeRecord.title || activeRecord.tabTitle}
-                    </h2>
+                  <div className="min-w-0 flex-1">
+                    {editingTarget?.id === activeRecord.id &&
+                    editingTarget.area === 'reader' ? (
+                      <div className="space-y-2.5">
+                        <input
+                          type="text"
+                          value={editingTitleValue}
+                          autoFocus
+                          onChange={(e) => setEditingTitleValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              saveEditedTitle(activeRecord);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              cancelEditingTitle();
+                            }
+                          }}
+                          className="w-full max-w-2xl rounded-[8px] border border-[#52525b] bg-[#0b0b0b] px-3 py-2 text-lg font-semibold text-white outline-none focus:border-white sm:text-xl"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => saveEditedTitle(activeRecord)}
+                            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-[7px] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0b0b0b] hover:bg-[#e4e4e7]"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{copy.saveTitleLabel}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelEditingTitle}
+                            className="inline-flex min-h-[36px] cursor-pointer items-center rounded-[7px] border border-[#2e2e2e] px-3.5 py-1.5 text-xs text-[#a1a1aa] hover:text-white"
+                          >
+                            {copy.cancelLabel}
+                          </button>
+                          {Boolean(activeRecord.customTitle && activeRecord.customTitle.trim()) && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetTitle(activeRecord)}
+                              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 px-2 text-xs text-[#a1a1aa] hover:text-white"
+                            >
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                              <span>{copy.resetTitleLabel}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="flex flex-wrap items-start gap-2">
+                          <h2 className="min-w-0 break-words text-xl font-semibold leading-snug tracking-[-0.015em] text-white sm:text-2xl">
+                            {getDisplayTitle(activeRecord, copy.untitledClassLabel)}
+                          </h2>
+                          <button
+                            type="button"
+                            onClick={() => startEditingTitle(activeRecord, 'reader')}
+                            aria-label={copy.renameTitleAria}
+                            title={copy.renameTitleAria}
+                            className="mt-0.5 inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[#71717a] transition-colors hover:bg-[#222222] hover:text-white"
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                          {Boolean(activeRecord.customTitle && activeRecord.customTitle.trim()) && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetTitle(activeRecord)}
+                              className="mt-1 inline-flex cursor-pointer items-center gap-1 text-xs text-[#71717a] transition-colors hover:text-white"
+                            >
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                              <span>{copy.resetTitleLabel}</span>
+                            </button>
+                          )}
+                        </div>
+                        {getRecordSourceHost(activeRecord) && (
+                          <div className="mt-1 text-xs text-[#71717a]">
+                            {getRecordSourceHost(activeRecord)}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#a1a1aa]">
                       <span>
                         {new Date(activeRecord.createdAt).toLocaleString(undefined, {

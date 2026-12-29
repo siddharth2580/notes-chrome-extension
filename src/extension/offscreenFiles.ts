@@ -107,6 +107,9 @@ let nextChunkIndex = 0; // 0-based index: chunk 0 = 00:00, chunk 1 = 15:00, chun
 let activeApiKey = '';
 let activeNotesLanguage = 'hinglish';
 let activeTabTitle = 'Online Class';
+let activeOriginalTitle = '';
+let activeSourceUrl = '';
+let activeSourceHost = '';
 let recordedVideoEndSec = 0; // Actual recorded video end time for dropping impossible tail lines
 let cachedWebmHeaderBytes = null; // EBML header prefix from Chunk #1 to repair headerless fragments
 let sessionRecordedRanges = [];
@@ -1902,8 +1905,11 @@ function buildSessionPayload(merged, durationSeconds, isPartial) {
   return {
     id: currentRecordId || \`transcript-\${currentSessionId || Date.now()}\`,
     sessionId: currentSessionId,
-    title: merged.title,
-    tabTitle: activeTabTitle,
+    title: activeOriginalTitle || merged.title,
+    originalTitle: activeOriginalTitle || merged.title,
+    tabTitle: activeTabTitle || activeOriginalTitle || merged.title,
+    sourceUrl: activeSourceUrl,
+    sourceHost: activeSourceHost,
     createdAt: currentCreatedAt || new Date().toISOString(),
     durationSeconds: resolvedDuration,
     provider: 'Gemini 2.5 Flash',
@@ -3024,6 +3030,10 @@ async function cleanupAudioResources() {
 async function startCapture({
   streamId,
   tabTitle,
+  title,
+  originalTitle,
+  sourceUrl,
+  sourceHost,
   isMuted,
   apiKey,
   notesLanguage,
@@ -3077,7 +3087,16 @@ async function startCapture({
 
   activeApiKey = apiKey || '';
   activeNotesLanguage = notesLanguage || 'hinglish';
-  activeTabTitle = (appendRecord && appendRecord.tabTitle) || tabTitle || 'Online Class';
+  const resolvedStartTitle =
+    (appendRecord && (appendRecord.originalTitle || appendRecord.title || appendRecord.tabTitle)) ||
+    originalTitle ||
+    title ||
+    tabTitle ||
+    'Online Class';
+  activeTabTitle = resolvedStartTitle;
+  activeOriginalTitle = resolvedStartTitle;
+  activeSourceUrl = (appendRecord && appendRecord.sourceUrl) || sourceUrl || '';
+  activeSourceHost = (appendRecord && appendRecord.sourceHost) || sourceHost || '';
 
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -3205,6 +3224,10 @@ async function stopCaptureAndFinalize({
   apiKey,
   notesLanguage,
   tabTitle,
+  title,
+  originalTitle,
+  sourceUrl,
+  sourceHost,
   durationSeconds,
   recordedUntil,
   recordedVideoEndSec: explicitVideoEndSec,
@@ -3222,7 +3245,15 @@ async function stopCaptureAndFinalize({
   try {
     activeApiKey = apiKey || activeApiKey;
     activeNotesLanguage = notesLanguage || activeNotesLanguage;
-    activeTabTitle = tabTitle || activeTabTitle;
+    // Keep the session title/source locked from Start; only fill if missing
+    if (!activeOriginalTitle) {
+      activeOriginalTitle = originalTitle || title || tabTitle || activeTabTitle || 'Online Class';
+    }
+    if (!activeTabTitle || activeTabTitle === 'Online Class') {
+      activeTabTitle = activeOriginalTitle || tabTitle || activeTabTitle;
+    }
+    if (!activeSourceUrl && sourceUrl) activeSourceUrl = sourceUrl;
+    if (!activeSourceHost && sourceHost) activeSourceHost = sourceHost;
     if (Array.isArray(recordedRanges)) sessionRecordedRanges = recordedRanges;
     if (Array.isArray(gaps)) sessionGaps = gaps;
     if (Array.isArray(recordingEvents)) sessionRecordingEvents = recordingEvents;
@@ -3447,7 +3478,13 @@ async function retryFailedChunks({
       (existingRecord && existingRecord.id) || \`transcript-\${targetSession}\`;
     currentCreatedAt =
       (existingRecord && existingRecord.createdAt) || new Date().toISOString();
-    activeTabTitle = title;
+    const restoredTitle =
+      (existingRecord && (existingRecord.originalTitle || existingRecord.title || existingRecord.tabTitle)) ||
+      title;
+    activeTabTitle = restoredTitle;
+    activeOriginalTitle = restoredTitle;
+    activeSourceUrl = (existingRecord && existingRecord.sourceUrl) || activeSourceUrl || '';
+    activeSourceHost = (existingRecord && existingRecord.sourceHost) || activeSourceHost || '';
     activeNotesLanguage = lang;
     processedChunks = [];
     pendingChunksMap.clear();

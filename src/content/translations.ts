@@ -130,6 +130,11 @@ export interface TranslationContent {
     deleteLabel: string;
     confirmDeleteLabel: string;
     cancelLabel: string;
+    renameTitleAria: string;
+    saveTitleLabel: string;
+    resetTitleLabel: string;
+    untitledClassLabel: string;
+    historySearchPlaceholder: string;
     emptyTitle: string;
     emptySubtitle: string;
     emptyDownloadCta: string;
@@ -381,6 +386,11 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
       deleteLabel: 'Delete',
       confirmDeleteLabel: 'Confirm delete',
       cancelLabel: 'Cancel',
+      renameTitleAria: 'Rename transcript',
+      saveTitleLabel: 'Save',
+      resetTitleLabel: 'Reset to original',
+      untitledClassLabel: 'Untitled class',
+      historySearchPlaceholder: 'Search saved transcripts...',
       emptyTitle: 'No saved transcripts yet',
       emptySubtitle:
         'Record any online class tab with the Notes Chrome Extension. When the lecture stops, the complete transcript appears automatically right here—without cluttering your Downloads folder.',
@@ -833,6 +843,11 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
       deleteLabel: 'Delete',
       confirmDeleteLabel: 'Confirm delete',
       cancelLabel: 'Cancel',
+      renameTitleAria: 'Transcript ka naam badlein',
+      saveTitleLabel: 'Save',
+      resetTitleLabel: 'Reset to original',
+      untitledClassLabel: 'Bina naam ki class',
+      historySearchPlaceholder: 'Saved transcripts search karein...',
       emptyTitle: 'Abhi koi saved transcript nahi hai',
       emptySubtitle:
         'Notes Chrome Extension se koi bhi online class tab record karein. Recording stop hote hi complete transcript automatically yahin dikhega—aapke Downloads folder mein koi file download nahi hogi.',

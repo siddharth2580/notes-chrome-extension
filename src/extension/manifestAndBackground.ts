@@ -20,6 +20,12 @@ export const MANIFEST_JSON = `{
       "js": ["website-bridge.js"],
       "all_frames": true,
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "all_frames": false,
+      "run_at": "document_idle"
     }
   ],
   "background": {
@@ -60,6 +66,11 @@ const DEFAULT_STATE = {
   savedUpToSec: 0,
   tabId: null,
   tabTitle: '',
+  title: '',
+  originalTitle: '',
+  sourceUrl: '',
+  sourceHost: '',
+  interruptedByRefresh: false,
   sessionId: '',
   targetDurationSec: 0,
   notesLanguage: 'hinglish',
@@ -550,10 +561,354 @@ async function notifyContentTab(state) {
 }
 
 async function sendToContentTab(tabId, payload) {
-  if (typeof tabId !== 'number') return;
+  if (typeof tabId !== 'number') return false;
   try {
     await chrome.tabs.sendMessage(tabId, { target: 'content', ...payload });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function ensureContentScriptAndSend(tabId, payload, fallbackPayload) {
+  if (typeof tabId !== 'number') return false;
+  const sent = await sendToContentTab(tabId, payload);
+  if (sent) return true;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content.js']
+    });
+    return await sendToContentTab(tabId, fallbackPayload || payload);
+  } catch (injectErr) {
+    console.warn('Could not inject content script:', injectErr);
+    return false;
+  }
+}
+
+function getHostBrand(sourceHost) {
+  const host = String(sourceHost || '').toLowerCase().replace(/^www\\./, '');
+  if (!host) return '';
+  const parts = host.split('.').filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.length >= 3 && ['co', 'com', 'org', 'ac', 'edu', 'in'].includes(parts[parts.length - 2])) {
+    return parts[parts.length - 3];
+  }
+  return parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+}
+
+function isGenericCapturedTitle(rawTitle, sourceHost) {
+  const t = String(rawTitle || '').trim();
+  if (!t || t.length < 2) return true;
+  const lower = t.toLowerCase();
+  const genericExact = new Set([
+    'online class',
+    'online class transcript',
+    'untitled',
+    'untitled class',
+    'recorded lecture',
+    'home',
+    'dashboard',
+    'course',
+    'courses',
+    'lesson',
+    'lecture',
+    'player',
+    'video',
+    'watch',
+    'live',
+    'class',
+    'youtube',
+    'udemy',
+    'coursera',
+    'unacademy',
+    'physics wallah',
+    'pw',
+    'accio',
+    'acciojob',
+    'vimeo',
+    'zoom',
+    'google meet',
+    'google drive',
+    'microsoft teams',
+    'khan academy',
+    'edx',
+    'loom',
+    'classplus',
+    'teachmint',
+    'graphy'
+  ]);
+  if (genericExact.has(lower)) return true;
+  const host = String(sourceHost || '').toLowerCase().replace(/^www\\./, '');
+  if (host && lower === host) return true;
+  const brand = getHostBrand(host);
+  const compactLower = lower.replace(/[^a-z0-9]/g, '');
+  if (brand && brand.length >= 3 && compactLower === brand.replace(/[^a-z0-9]/g, '')) return true;
+  return false;
+}
+
+function deriveHostFromUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  try {
+    if (/^https?:\\/\\//i.test(s)) {
+      return new URL(s).hostname.replace(/^www\\./i, '');
+    }
+    if (/^[a-z0-9.-]+\\.[a-z]{2,}(\\/|$)/i.test(s)) {
+      return s.split('/')[0].replace(/^www\\./i, '');
+    }
   } catch (_) {}
+  return '';
+}
+
+function cleanCapturedTitle(rawTitle, sourceHost) {
+  let title = String(rawTitle || '').replace(/\\s+/g, ' ').trim();
+  if (!title) return '';
+  // Remove leading notification counts like "(3) "
+  title = title.replace(/^\\(\\d+\\)\\s+/, '').trim();
+  // Remove known site suffixes
+  const knownSuffix = /\\s*[-|–—·]\\s*(YouTube|Udemy|Coursera|Unacademy|Physics\\s*Wallah|PW|Khan\\s*Academy|edX|Vimeo|Google\\s*Drive|Zoom|Microsoft\\s*Teams|Google\\s*Meet|Loom|Wistia|Hotstar|Classplus|Teachmint|Graphy|Skillshare|Udacity|Pluralsight|MasterClass|Byju'?s|Vedantu|Toppr|Adda247|Testbook|Allen|Aakash|UpGrad|Scaler|Coding\\s*Ninjas|Apna\\s*College|CodeWithHarry|freeCodeCamp|Twitch|Dailymotion|AccioJob|Accio)\\s*$/i;
+  for (let i = 0; i < 2; i++) {
+    const next = title.replace(knownSuffix, '').trim();
+    if (next && next !== title) {
+      title = next;
+    } else {
+      break;
+    }
+  }
+  // Remove trailing " | SiteName" or " - SiteName" when short brand-like suffix or matches host
+  const brand = getHostBrand(sourceHost).replace(/[^a-z0-9]/g, '');
+  const parts = title.split(/\\s+[-|–—]\\s+/);
+  if (parts.length >= 2) {
+    const last = parts[parts.length - 1].trim();
+    const lastCompact = last.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const rest = parts.slice(0, -1).join(' - ').trim();
+    const matchesHost = Boolean(
+      brand &&
+      brand.length >= 3 &&
+      (lastCompact === brand || lastCompact.includes(brand) || brand.includes(lastCompact))
+    );
+    const looksLikeSiteSuffix =
+      last.length > 0 &&
+      last.length <= 28 &&
+      !/\\b(part|lec|lecture|class|ep|episode|ch|chapter|unit|module|day|session|vol|live|\\d+)\\b/i.test(last);
+    if (rest.length >= 3 && (matchesHost || looksLikeSiteSuffix)) {
+      title = rest;
+    }
+  }
+  title = title.replace(/\\s+/g, ' ').trim();
+  if (title.length > 120) {
+    title = title.slice(0, 120).trim();
+  }
+  return title;
+}
+
+function withSessionMetadata(record, sessionState, existingRecord) {
+  if (!record) return record;
+  const sourceUrl =
+    (existingRecord && existingRecord.sourceUrl) ||
+    (sessionState && sessionState.sourceUrl) ||
+    record.sourceUrl ||
+    '';
+  const sourceHost =
+    (existingRecord && existingRecord.sourceHost) ||
+    (sessionState && sessionState.sourceHost) ||
+    record.sourceHost ||
+    deriveHostFromUrl(sourceUrl) ||
+    '';
+  const rawTitle =
+    (existingRecord && (existingRecord.originalTitle || existingRecord.title || existingRecord.tabTitle)) ||
+    (sessionState && (sessionState.originalTitle || sessionState.title || sessionState.tabTitle)) ||
+    record.originalTitle ||
+    record.title ||
+    record.tabTitle ||
+    '';
+  const cleaned = cleanCapturedTitle(rawTitle, sourceHost);
+  const resolvedTitle = cleaned && !isGenericCapturedTitle(cleaned, sourceHost)
+    ? cleaned
+    : (rawTitle && String(rawTitle).trim()) || 'Online Class';
+  return {
+    ...record,
+    title: resolvedTitle,
+    originalTitle: resolvedTitle,
+    tabTitle: resolvedTitle,
+    sourceUrl,
+    sourceHost
+  };
+}
+
+async function captureClassTitleAndSource(tab) {
+  const fullUrl = tab && tab.url ? String(tab.url).trim() : '';
+  const fallbackHost = deriveHostFromUrl(fullUrl);
+  const rawDocFallback = (tab && tab.title) || '';
+  const cleanedDocFallback = cleanCapturedTitle(rawDocFallback, fallbackHost);
+  const fallbackTitle = !isGenericCapturedTitle(cleanedDocFallback, fallbackHost)
+    ? cleanedDocFallback
+    : 'Online Class';
+
+  if (!tab || typeof tab.id !== 'number') {
+    return {
+      title: fallbackTitle,
+      originalTitle: fallbackTitle,
+      sourceUrl: fullUrl,
+      sourceHost: fallbackHost
+    };
+  }
+
+  // Prefer content.js capture (ensures exact DOM visibility & proximity logic)
+  try {
+    let resp = null;
+    try {
+      resp = await chrome.tabs.sendMessage(tab.id, {
+        target: 'content',
+        type: 'CAPTURE_CLASS_TITLE',
+        forceFresh: true
+      });
+    } catch (_) {
+      if (chrome.scripting && chrome.scripting.executeScript) {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ['content.js']
+        });
+        resp = await chrome.tabs.sendMessage(tab.id, {
+          target: 'content',
+          type: 'CAPTURE_CLASS_TITLE',
+          forceFresh: true
+        });
+      }
+    }
+    if (resp && resp.ok && resp.title) {
+      const host = resp.sourceHost || deriveHostFromUrl(resp.sourceUrl || fullUrl) || fallbackHost;
+      const cleaned = cleanCapturedTitle(resp.title, host);
+      const finalTitle = !isGenericCapturedTitle(cleaned, host)
+        ? cleaned
+        : fallbackTitle;
+      return {
+        title: finalTitle,
+        originalTitle: finalTitle,
+        sourceUrl: resp.sourceUrl || fullUrl,
+        sourceHost: host
+      };
+    }
+  } catch (_) {}
+
+  if (!chrome.scripting || !chrome.scripting.executeScript) {
+    return {
+      title: fallbackTitle,
+      originalTitle: fallbackTitle,
+      sourceUrl: fullUrl,
+      sourceHost: fallbackHost
+    };
+  }
+
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const isVisible = (el) => {
+          if (!el || !el.getBoundingClientRect) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4) return false;
+          try {
+            const st = window.getComputedStyle(el);
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+          } catch (_) {}
+          return true;
+        };
+        const readText = (el) => {
+          if (!el) return '';
+          const t = (typeof el.innerText === 'string' && el.innerText.trim()) ? el.innerText : el.textContent;
+          return t ? String(t).replace(/\\s+/g, ' ').trim() : '';
+        };
+        const host = String(window.location.hostname || '').replace(/^www\\./i, '');
+        const href = String(window.location.href || '');
+        const isYT = /(^|\\.)youtube\\.com$|(^|\\.)youtu\\.be$/i.test(host);
+        let ytTitle = '';
+        if (isYT) {
+          for (const sel of ['h1.ytd-watch-metadata yt-formatted-string', 'h1.ytd-watch-metadata', '#title h1 yt-formatted-string', '#title h1']) {
+            const el = document.querySelector(sel);
+            if (el && isVisible(el)) {
+              const txt = readText(el);
+              if (txt) { ytTitle = txt; break; }
+            }
+          }
+          if (!ytTitle) {
+            const meta = document.querySelector('meta[name="title"]');
+            if (meta && meta.getAttribute('content')) ytTitle = meta.getAttribute('content').trim();
+          }
+        }
+        let heading = '';
+        const video = document.querySelector('video');
+        if (video && video.parentElement) {
+          const vRect = video.getBoundingClientRect();
+          const vcx = vRect.left + vRect.width / 2;
+          const vcy = vRect.top + vRect.height / 2;
+          const pickNear = (tag) => {
+            let p = video.parentElement;
+            for (let d = 0; d < 6 && p && p !== document.body; d++, p = p.parentElement) {
+              let best = '';
+              let bestScore = Infinity;
+              for (const el of Array.from(p.querySelectorAll(tag))) {
+                if (!isVisible(el)) continue;
+                const txt = readText(el);
+                if (!txt || txt.length < 2) continue;
+                const r = el.getBoundingClientRect();
+                const dist = Math.hypot(r.left + r.width / 2 - vcx, r.top + r.height / 2 - vcy);
+                const score = r.bottom <= vRect.bottom + 140 ? dist : dist + 400;
+                if (score < bestScore) { bestScore = score; best = txt; }
+              }
+              if (best) return best;
+            }
+            return '';
+          };
+          heading = pickNear('h1') || pickNear('h2');
+        }
+        if (!heading) {
+          const containers = [
+            ...Array.from(document.querySelectorAll('header, [role="banner"], main header')),
+            document.querySelector('main'),
+            document.body
+          ].filter(Boolean);
+          for (const tag of ['h1', 'h2']) {
+            for (const c of containers) {
+              for (const el of Array.from(c.querySelectorAll(tag))) {
+                if (!isVisible(el)) continue;
+                const txt = readText(el);
+                if (txt && txt.length >= 2) { heading = txt; break; }
+              }
+              if (heading) break;
+            }
+            if (heading) break;
+          }
+        }
+        return { ytTitle, heading, docTitle: document.title || '', href, host };
+      }
+    });
+    const info = results && results[0] && results[0].result;
+    if (info) {
+      const host = info.host || fallbackHost;
+      const href = info.href || fullUrl;
+      const picked = info.ytTitle || info.heading || info.docTitle || '';
+      let cleaned = cleanCapturedTitle(picked, host);
+      if (isGenericCapturedTitle(cleaned, host)) {
+        const docCleaned = cleanCapturedTitle(info.docTitle, host);
+        cleaned = !isGenericCapturedTitle(docCleaned, host) ? docCleaned : 'Online Class';
+      }
+      return {
+        title: cleaned,
+        originalTitle: cleaned,
+        sourceUrl: href,
+        sourceHost: host
+      };
+    }
+  } catch (_) {}
+
+  return {
+    title: fallbackTitle,
+    originalTitle: fallbackTitle,
+    sourceUrl: fullUrl,
+    sourceHost: fallbackHost
+  };
 }
 
 async function hasOffscreenDocument() {
@@ -783,6 +1138,7 @@ async function triggerResumeRecording(reasonText, videoMeta = {}) {
   return setRecordingState({
     isPaused: false,
     pauseSource: null,
+    interruptedByRefresh: false,
     status: 'recording',
     lastResumeAt: Date.now(),
     recordedUntil: nextRecordedUntil,
@@ -861,7 +1217,11 @@ async function triggerStopRecording(reasonText, options = {}) {
       type: 'OFFSCREEN_STOP',
       apiKey,
       notesLanguage: state.notesLanguage || settings.notesLanguage || 'hinglish',
-      tabTitle: state.tabTitle || 'Online Class',
+      tabTitle: state.originalTitle || state.title || state.tabTitle || 'Online Class',
+      title: state.originalTitle || state.title || state.tabTitle || 'Online Class',
+      originalTitle: state.originalTitle || state.title || state.tabTitle || 'Online Class',
+      sourceUrl: state.sourceUrl || '',
+      sourceHost: state.sourceHost || deriveHostFromUrl(state.sourceUrl || ''),
       durationSeconds,
       recordedUntil: savedUpToSec,
       recordedVideoEndSec,
@@ -894,7 +1254,6 @@ async function triggerStopRecording(reasonText, options = {}) {
 }
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
-  if (!changeInfo.mutedInfo) return;
   const state = await getRecordingState();
   if (
     (!state.isRecording &&
@@ -905,13 +1264,43 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
     return;
   }
 
-  try {
-    await chrome.runtime.sendMessage({
-      target: 'offscreen',
-      type: 'OFFSCREEN_SET_MUTE',
-      isMuted: Boolean(changeInfo.mutedInfo.muted)
-    });
-  } catch (_) {}
+  if (changeInfo.mutedInfo) {
+    try {
+      await chrome.runtime.sendMessage({
+        target: 'offscreen',
+        type: 'OFFSCREEN_SET_MUTE',
+        isMuted: Boolean(changeInfo.mutedInfo.muted)
+      });
+    } catch (_) {}
+  }
+
+  if (changeInfo.status === 'complete') {
+    if (state.isRecording) {
+      const nextState = await triggerPauseRecording(
+        'refresh',
+        'Page was refreshed. Press play to continue.',
+        {
+          recordedUntil: state.recordedUntil || 0,
+          videoTime: state.currentVideoTime || state.recordedUntil || 0
+        }
+      );
+      const refreshState = await setRecordingState({
+        ...nextState,
+        interruptedByRefresh: true,
+        pauseSource: 'refresh'
+      });
+      await setBadge('II', '#52525b');
+      await ensureContentScriptAndSend(tabId, {
+        type: 'INIT_WIDGET',
+        state: refreshState
+      });
+    } else if (state.status === 'countdown' || state.status === 'waiting_for_play') {
+      await ensureContentScriptAndSend(tabId, {
+        type: 'INIT_WIDGET',
+        state
+      });
+    }
+  }
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
@@ -927,7 +1316,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   }
 });
 
-// Resume keep-alive automatically if the service worker restarts mid-session
+// Resume keep-alive automatically and sync badge accurately if the service worker restarts
 (async () => {
   try {
     const state = await getRecordingState();
@@ -938,6 +1327,17 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
       state.status === 'waiting_for_play'
     ) {
       startKeepAlivePing();
+      if (state.isRecording && !state.isPaused && state.status === 'recording') {
+        await setBadge('REC', '#dc2626');
+      } else if (state.isRecording && state.isPaused) {
+        await setBadge('II', '#52525b');
+      } else if (state.status === 'waiting_for_play') {
+        await setBadge('WAIT', '#52525b');
+      } else if (state.status === 'processing') {
+        await setBadge('...', '#52525b');
+      }
+    } else {
+      await setBadge('', '#000000');
     }
   } catch (_) {}
 })();
@@ -952,6 +1352,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       switch (message.type) {
         case 'KEEP_ALIVE_PING': {
           sendResponse({ ok: true, alive: true, timestamp: Date.now() });
+          return;
+        }
+
+        case 'GET_ACTIVE_TAB_SESSION': {
+          const state = await getRecordingState();
+          const senderTabId = sender && sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null;
+          const isActiveSession =
+            Boolean(state.isRecording) ||
+            state.status === 'countdown' ||
+            state.status === 'waiting_for_play' ||
+            state.status === 'processing';
+          if (isActiveSession && senderTabId !== null && state.tabId === senderTabId) {
+            sendResponse({
+              ok: true,
+              active: true,
+              interruptedByRefresh: Boolean(state.interruptedByRefresh),
+              state
+            });
+          } else {
+            sendResponse({ ok: true, active: false });
+          }
           return;
         }
 
@@ -1211,9 +1632,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           await ensureOffscreenDocument();
           const streamId = await getTabMediaStreamId(activeTab.id);
           const isMuted = Boolean(activeTab.mutedInfo && activeTab.mutedInfo.muted);
+          const captured = await captureClassTitleAndSource(activeTab);
           const tabTitle =
-            (appendRecord && (appendRecord.tabTitle || appendRecord.title)) ||
-            (activeTab.title || 'Online Class').trim();
+            (appendRecord && (appendRecord.originalTitle || appendRecord.title || appendRecord.tabTitle)) ||
+            captured.title ||
+            'Online Class';
+          const sourceUrl =
+            (appendRecord && appendRecord.sourceUrl) || captured.sourceUrl || '';
+          const sourceHost =
+            (appendRecord && appendRecord.sourceHost) ||
+            deriveHostFromUrl(appendRecord && appendRecord.sourceUrl) ||
+            captured.sourceHost ||
+            deriveHostFromUrl(sourceUrl) ||
+            '';
 
           // Acquire tab audio stream immediately while activeTab grant is fresh,
           // but DO NOT start MediaRecorder until the 3s countdown finishes AND video is playing.
@@ -1224,6 +1655,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             sessionId,
             streamId,
             tabTitle,
+            title: tabTitle,
+            originalTitle: tabTitle,
+            sourceUrl,
+            sourceHost,
             isMuted,
             apiKey,
             notesLanguage,
@@ -1250,6 +1685,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ...DEFAULT_STATE,
             isRecording: false,
             isPaused: false,
+            interruptedByRefresh: false,
             hasStartedCapture: false,
             status: 'countdown',
             uiLanguage,
@@ -1261,6 +1697,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             lastResumeAt: null,
             tabId: activeTab.id,
             tabTitle,
+            title: tabTitle,
+            originalTitle: tabTitle,
+            sourceUrl,
+            sourceHost,
             sessionId: (startResp && startResp.sessionId) || sessionId,
             targetDurationSec,
             notesLanguage,
@@ -1286,18 +1726,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             bannerMessage: ''
           });
 
-          try {
-            await chrome.scripting.executeScript({
-              target: { tabId: activeTab.id },
-              files: ['content.js']
-            });
-            await sendToContentTab(activeTab.id, {
-              type: 'INIT_WIDGET',
-              state: nextState
-            });
-          } catch (injectErr) {
-            console.warn('Could not inject floating bar:', injectErr);
-          }
+          await ensureContentScriptAndSend(activeTab.id, {
+            type: 'INIT_WIDGET',
+            state: nextState
+          });
 
           startKeepAlivePing();
           await setBadge('3', '#52525b');
@@ -1650,6 +2082,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             recordedUntil: message.recordedUntil,
             videoTime: message.videoTime
           });
+          let targetTabId = state && typeof state.tabId === 'number' ? state.tabId : null;
+          if (message.showWidget) {
+            try {
+              const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+              if (tabs && tabs[0] && typeof tabs[0].id === 'number') {
+                targetTabId = tabs[0].id;
+              }
+            } catch (_) {}
+          }
+          if (targetTabId !== null && (state.isRecording || state.status === 'countdown' || state.status === 'waiting_for_play')) {
+            await ensureContentScriptAndSend(
+              targetTabId,
+              { type: 'STATE_SYNC', state },
+              { type: 'INIT_WIDGET', state }
+            );
+          }
           sendResponse({ ok: true, state });
           return;
         }
@@ -1817,7 +2265,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               sendResponse({ ok: true, skippedNoSpeech: true });
               return;
             }
-            const normalizedRecord = {
+            const currentState = await getRecordingState();
+            const normalizedRecord = withSessionMetadata({
               ...partialRecord,
               pendingChunks: realPending,
               failedChunks: (Array.isArray(partialRecord.failedChunks)
@@ -1826,7 +2275,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               ).filter((ch) => isRealPendingChunk(ch, partialRecord.errorKind)),
               status: realPending.length > 0 ? 'incomplete' : 'complete',
               errorKind: realPending.length > 0 ? partialRecord.errorKind || '' : ''
-            };
+            }, currentState);
             const { pendingRecords } = await saveSessionTranscriptRecord(normalizedRecord);
             await pushPartialSyncToOpenWebsiteTabs(pendingRecords);
             await setRecordingState({
@@ -1913,7 +2362,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ).filter((ch) => isRealPendingChunk(ch, retryResp && retryResp.errorKind));
 
           if (retryResp && retryResp.ok && retryResp.payload) {
-            const normalizedPayload = {
+            const currentState = await getRecordingState();
+            const normalizedPayload = withSessionMetadata({
               ...retryResp.payload,
               pendingChunks: realRemainingChunks,
               failedChunks: (Array.isArray(retryResp.payload.failedChunks)
@@ -1922,7 +2372,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               ).filter((ch) => isRealPendingChunk(ch, retryResp.errorKind || retryResp.payload.errorKind)),
               status: realRemainingChunks.length > 0 ? 'incomplete' : 'complete',
               errorKind: realRemainingChunks.length > 0 ? (retryResp.errorKind || retryResp.payload.errorKind || '') : ''
-            };
+            }, currentState, existingRecord);
             if (hasSpokenTranscriptText(normalizedPayload.transcript) || realRemainingChunks.length > 0) {
               const { pendingRecords } = await saveSessionTranscriptRecord(normalizedPayload);
               await pushPartialSyncToOpenWebsiteTabs(pendingRecords);
@@ -2242,13 +2692,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
           const sessionStatus = failedCount > 0 ? 'incomplete' : 'complete';
           const normalizedNoteRecord = noteRecord
-            ? {
+            ? withSessionMetadata({
                 ...noteRecord,
                 pendingChunks: realPendingList,
                 failedChunks: realFailedList,
                 status: sessionStatus,
                 errorKind: failedCount > 0 ? noteRecord.errorKind || '' : ''
-              }
+              }, state)
             : noteRecord;
           const lastRecordedSec =
             normalizedNoteRecord && typeof normalizedNoteRecord.lastRecordedTime === 'number'
