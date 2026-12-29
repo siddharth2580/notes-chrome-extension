@@ -1,10 +1,4 @@
 <div align="center">
-  <img src="docs/screenshots/home.png" alt="Notes home page" width="900" />
-</div>
-
-<br />
-
-<div align="center">
 
 # Notes
 
@@ -22,7 +16,7 @@ A product of **Siddharth Productions**
 </div>
 
 <p align="center">
-  <a href="#overview">Overview</a> · <a href="#features">Features</a> · <a href="#screenshots">Screenshots</a> · <a href="#smart-recording-engine">Smart Recording Engine</a> · <a href="#how-it-works">How It Works</a> · <a href="#installation">Installation</a> · <a href="#usage">Usage</a> · <a href="#handling-api-limits">Handling API Limits</a> · <a href="#privacy">Privacy</a> · <a href="#tech-stack">Tech Stack</a> · <a href="#limitations">Limitations</a> · <a href="#responsible-use">Responsible Use</a> · <a href="#development">Development</a> · <a href="#connect">Connect</a> · <a href="#license">License</a>
+  <a href="#overview">Overview</a> · <a href="#features">Features</a> · <a href="#smart-recording-engine">Smart Recording Engine</a> · <a href="#how-it-works">How It Works</a> · <a href="#installation">Installation</a> · <a href="#usage">Usage</a> · <a href="#handling-api-limits">Handling API Limits</a> · <a href="#privacy">Privacy</a> · <a href="#tech-stack">Tech Stack</a> · <a href="#limitations">Limitations</a> · <a href="#responsible-use">Responsible Use</a> · <a href="#development">Development</a> · <a href="#connect">Connect</a> · <a href="#license">License</a>
 </p>
 
 ---
@@ -50,50 +44,6 @@ It was built for online courses and LMS platforms that do not provide transcript
 | **Saved Transcripts** | Searchable reader, copy full transcript, optional .txt download |
 | **No automatic downloads** | Nothing is saved to your Downloads folder unless you choose |
 | **Bilingual UI** | EN / HI toggle in the website and extension popup |
-
-## Screenshots
-
-<table width="100%">
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/saved-transcripts.png" alt="Saved Transcripts reader" width="100%" />
-      <br />
-      <em>Saved Transcripts reader</em>
-    </td>
-    <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/popup.png" alt="Notes extension popup" width="380" />
-      <br />
-      <em>Extension popup</em>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="docs/screenshots/floating-bar.png" alt="Notes floating bar on a class video" width="720" />
-  <br />
-  <em>Floating recording bar on a class video</em>
-</p>
-
-<table width="100%">
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/recording-details.png" alt="Recording details and timestamped transcript blocks" width="100%" />
-      <br />
-      <em>Recording details and timestamped transcript blocks</em>
-    </td>
-    <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/install-guide.png" alt="Notes install guide" width="100%" />
-      <br />
-      <em>Install guide</em>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="docs/screenshots/hinglishtube-section.png" alt="HinglishTube section on the Notes website" width="900" />
-  <br />
-  <em>HinglishTube section on the Notes website</em>
-</p>
 
 ## Smart Recording Engine
 
