@@ -1,10 +1,12 @@
 <div align="center">
 
+<img src="docs/screenshots/home.png" alt="Notes home page" width="900" />
+
 # Notes
 
 **Record any online class tab in the background and get a complete, timestamped transcript.**
 
-[Live Website](https://notes-chrome-extension.vercel.app/) · [HinglishTube](https://hinglishtube.vercel.app/) · [Report an Issue](../../issues)
+[Live Website](https://notes-chrome-extension.vercel.app/) · [HinglishTube](https://hinglishtube.vercel.app/) · [Report an Issue](https://github.com/siddharth2580/notes-chrome-extension/issues)
 
 ![Chrome](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?logo=googlechrome&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Powered%20by-Google%20Gemini-8E75B2)
@@ -21,6 +23,7 @@ A product of **Siddharth Productions**
 
 - [Overview](#overview)
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [Smart Recording Engine](#smart-recording-engine)
 - [How It Works](#how-it-works)
 - [Installation](#installation)
@@ -59,6 +62,20 @@ It was built for online courses and LMS platforms that do not provide transcript
 | **Saved Transcripts** | Searchable reader, copy full transcript, optional .txt download |
 | **No automatic downloads** | Nothing is saved to your Downloads folder unless you choose |
 | **Bilingual UI** | EN / HI toggle in the website and extension popup |
+
+## Screenshots
+
+### Extension Popup
+![Notes extension popup](docs/screenshots/popup.png)
+
+### Floating Recording Bar
+![Notes floating bar on a class video](docs/screenshots/floating-bar.png)
+
+### Saved Transcripts
+![Saved Transcripts reader](docs/screenshots/saved-transcripts.png)
+
+### Recording Details
+![Recording details and timestamped transcript blocks](docs/screenshots/recording-details.png)
 
 ## Smart Recording Engine
 
