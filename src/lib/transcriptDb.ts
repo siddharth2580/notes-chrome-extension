@@ -43,6 +43,7 @@ export interface TranscriptBlock {
 
 export interface SavedTranscriptRecord {
   id: string;
+  sessionId?: string;
   title: string;
   originalTitle?: string;
   customTitle?: string;
@@ -51,6 +52,7 @@ export interface SavedTranscriptRecord {
   sourceHost?: string;
   createdAt: string;
   durationSeconds: number;
+  wordCount?: number;
   provider: string;
   language: 'hinglish' | 'english';
   chunksCount: number;
@@ -64,6 +66,10 @@ export interface SavedTranscriptRecord {
   recordingEvents?: RecordingEventItem[];
   pendingChunks?: PendingChunkInfo[];
   errorKind?: string;
+}
+
+export interface SaveTranscriptOptions {
+  isUserTitleEdit?: boolean;
 }
 
 const DB_NAME = 'NotesTranscriptsDB';
@@ -199,30 +205,45 @@ function normalizeRecord(raw: unknown): SavedTranscriptRecord | null {
       : undefined;
   const sourceHost = rawHost || deriveHostFromUrl(sourceUrl);
 
-  const rawBaseTitle =
-    typeof item.title === 'string' && item.title.trim()
-      ? item.title.trim()
-      : typeof item.originalTitle === 'string' && item.originalTitle.trim()
-        ? item.originalTitle.trim()
+  const sessionId =
+    typeof item.sessionId === 'string' && item.sessionId.trim()
+      ? item.sessionId.trim()
+      : undefined;
+
+  const rawOrigCandidate =
+    typeof item.originalTitle === 'string' && item.originalTitle.trim()
+      ? item.originalTitle.trim()
+      : typeof item.title === 'string' && item.title.trim()
+        ? item.title.trim()
         : typeof item.tabTitle === 'string' && item.tabTitle.trim()
           ? item.tabTitle.trim()
           : '';
-  const baseTitle = isGenericDisplayTitle(rawBaseTitle, sourceHost) ? '' : rawBaseTitle;
-  const rawOrigTitle =
-    typeof item.originalTitle === 'string' && item.originalTitle.trim()
-      ? item.originalTitle.trim()
-      : rawBaseTitle;
   const originalTitle =
-    rawOrigTitle && !isGenericDisplayTitle(rawOrigTitle, sourceHost)
-      ? rawOrigTitle
+    rawOrigCandidate && !isGenericDisplayTitle(rawOrigCandidate, sourceHost)
+      ? rawOrigCandidate
       : undefined;
+
+  const rawBaseTitle =
+    typeof item.title === 'string' && item.title.trim()
+      ? item.title.trim()
+      : rawOrigCandidate;
+  const baseTitle = !isGenericDisplayTitle(rawBaseTitle, sourceHost)
+    ? rawBaseTitle
+    : originalTitle || '';
+
   const customTitle =
     typeof item.customTitle === 'string' && item.customTitle.trim()
       ? item.customTitle.trim()
       : undefined;
 
+  const rawWordCount =
+    typeof item.wordCount === 'number' && Number.isFinite(item.wordCount) && item.wordCount >= 0
+      ? Math.round(item.wordCount)
+      : countTranscriptWords(transcript);
+
   return {
     id,
+    sessionId,
     title: baseTitle,
     originalTitle,
     customTitle,
@@ -237,6 +258,7 @@ function normalizeRecord(raw: unknown): SavedTranscriptRecord | null {
       typeof item.durationSeconds === 'number' && Number.isFinite(item.durationSeconds)
         ? Math.max(0, Math.round(item.durationSeconds))
         : 0,
+    wordCount: rawWordCount,
     provider:
       typeof item.provider === 'string' && item.provider
         ? item.provider
@@ -365,32 +387,143 @@ export async function getAllTranscripts(): Promise<SavedTranscriptRecord[]> {
   return sortNewestFirst(Array.from(byId.values()));
 }
 
-export async function saveTranscript(record: SavedTranscriptRecord): Promise<void> {
-  const clean = normalizeRecord(record);
-  if (!clean) return;
-  await saveManyTranscripts([clean]);
+export function mergeTranscriptRecord(
+  existing: SavedTranscriptRecord | undefined,
+  incoming: SavedTranscriptRecord,
+  options?: SaveTranscriptOptions,
+): SavedTranscriptRecord {
+  const incomingWordCount = countTranscriptWords(incoming.transcript);
+  if (!existing) {
+    return {
+      ...incoming,
+      wordCount: incomingWordCount,
+    };
+  }
+
+  const isUserTitleEdit = Boolean(options && options.isUserTitleEdit);
+  const sourceUrl = existing.sourceUrl || incoming.sourceUrl;
+  const sourceHost =
+    existing.sourceHost || incoming.sourceHost || deriveHostFromUrl(sourceUrl);
+
+  const existingOrig =
+    existing.originalTitle && !isGenericDisplayTitle(existing.originalTitle, sourceHost)
+      ? existing.originalTitle.trim()
+      : undefined;
+
+  let incomingFirstRealTitle: string | undefined;
+  for (const candidate of [incoming.originalTitle, incoming.title, incoming.tabTitle]) {
+    if (candidate && candidate.trim() && !isGenericDisplayTitle(candidate, sourceHost)) {
+      incomingFirstRealTitle = candidate.trim();
+      break;
+    }
+  }
+
+  // originalTitle is set only once from the first payload with a non-empty non-generic title
+  const originalTitle = existingOrig || incomingFirstRealTitle;
+
+  const existingTitle =
+    existing.title && !isGenericDisplayTitle(existing.title, sourceHost)
+      ? existing.title.trim()
+      : undefined;
+  const title = existingTitle || existingOrig || incomingFirstRealTitle || '';
+
+  const existingTabTitle =
+    existing.tabTitle && !isGenericDisplayTitle(existing.tabTitle, sourceHost)
+      ? existing.tabTitle.trim()
+      : '';
+  const tabTitle = existingTabTitle || incoming.tabTitle || title || '';
+
+  // customTitle must NEVER be overwritten or cleared by a sync; only Edit or Reset may change it
+  const customTitle = isUserTitleEdit
+    ? incoming.customTitle
+    : existing.customTitle;
+
+  return {
+    ...existing,
+    id: existing.id,
+    sessionId: existing.sessionId || incoming.sessionId,
+    title,
+    originalTitle,
+    customTitle,
+    tabTitle,
+    sourceUrl,
+    sourceHost,
+    createdAt: existing.createdAt,
+    source: existing.source,
+    transcript: incoming.transcript,
+    status: incoming.status,
+    recordedRanges: incoming.recordedRanges,
+    gaps: incoming.gaps,
+    recordingEvents: incoming.recordingEvents,
+    pendingChunks: incoming.pendingChunks,
+    errorKind: incoming.errorKind,
+    durationSeconds: incoming.durationSeconds,
+    wordCount: incomingWordCount,
+    lastRecordedTime: incoming.lastRecordedTime,
+    continueFromSec: incoming.continueFromSec,
+    chunksCount: incoming.chunksCount,
+    language: incoming.language,
+    provider: incoming.provider,
+  };
 }
 
-export async function saveManyTranscripts(records: unknown[]): Promise<void> {
+export async function saveTranscript(
+  record: SavedTranscriptRecord,
+  options?: SaveTranscriptOptions,
+): Promise<void> {
+  const clean = normalizeRecord(record);
+  if (!clean) return;
+  await saveManyTranscripts([clean], options);
+}
+
+export async function saveManyTranscripts(
+  records: unknown[],
+  options?: SaveTranscriptOptions,
+): Promise<void> {
   const normalized = records
     .map(normalizeRecord)
     .filter((r): r is SavedTranscriptRecord => r !== null);
   if (!normalized.length) return;
 
-  const existingLocal = readLocalStorageRecords();
-  const incomingIds = new Set(normalized.map((r) => r.id));
-  const mergedLocal = [
-    ...normalized,
-    ...existingLocal.filter((r) => !incomingIds.has(r.id)),
-  ];
-  writeLocalStorageRecords(mergedLocal);
+  const existingAll = await getAllTranscripts();
+  const byId = new Map<string, SavedTranscriptRecord>();
+  const idBySessionId = new Map<string, string>();
+  for (const row of existingAll) {
+    byId.set(row.id, row);
+    if (row.sessionId && row.sessionId.trim()) {
+      idBySessionId.set(row.sessionId.trim(), row.id);
+    }
+  }
+
+  const savedBatch: SavedTranscriptRecord[] = [];
+  for (const inc of normalized) {
+    const sessionKey = inc.sessionId && inc.sessionId.trim() ? inc.sessionId.trim() : '';
+    const existingById = byId.get(inc.id);
+    const existingIdFromSession = sessionKey ? idBySessionId.get(sessionKey) : undefined;
+    const existing = existingById || (existingIdFromSession ? byId.get(existingIdFromSession) : undefined);
+
+    const merged = mergeTranscriptRecord(existing, inc, options);
+    byId.set(merged.id, merged);
+    if (merged.sessionId && merged.sessionId.trim()) {
+      idBySessionId.set(merged.sessionId.trim(), merged.id);
+    }
+    savedBatch.push(merged);
+  }
+
+  const dedupedBatchMap = new Map<string, SavedTranscriptRecord>();
+  for (const rec of savedBatch) {
+    dedupedBatchMap.set(rec.id, rec);
+  }
+  const dedupedBatch = Array.from(dedupedBatchMap.values());
+
+  writeLocalStorageRecords(Array.from(byId.values()));
 
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      for (const rec of normalized) {
+      for (const rec of dedupedBatch) {
         store.put(rec);
       }
       tx.oncomplete = () => {
@@ -492,7 +625,7 @@ export function getDisplayTitle(
     return record.customTitle.trim();
   }
   const host = record.sourceHost || deriveHostFromUrl(record.sourceUrl);
-  for (const candidate of [record.title, record.originalTitle, record.tabTitle]) {
+  for (const candidate of [record.originalTitle, record.title, record.tabTitle]) {
     if (candidate && candidate.trim() && !isGenericDisplayTitle(candidate, host)) {
       return candidate.trim();
     }
@@ -512,13 +645,21 @@ export async function renameTranscript(
   const existing = all.find((r) => r.id === id);
   if (!existing) return null;
 
+  const host = existing.sourceHost || deriveHostFromUrl(existing.sourceUrl);
+  const existingOrig =
+    existing.originalTitle && !isGenericDisplayTitle(existing.originalTitle, host)
+      ? existing.originalTitle.trim()
+      : existing.title && !isGenericDisplayTitle(existing.title, host)
+        ? existing.title.trim()
+        : undefined;
+
   const trimmed = customTitle ? customTitle.trim() : '';
   const updated: SavedTranscriptRecord = {
     ...existing,
-    originalTitle: existing.originalTitle || (existing.title ? existing.title : undefined),
+    originalTitle: existingOrig,
     customTitle: trimmed ? trimmed : undefined,
   };
-  await saveTranscript(updated);
+  await saveTranscript(updated, { isUserTitleEdit: true });
   return updated;
 }
 

@@ -342,27 +342,54 @@ async function saveSessionTranscriptRecord(noteRecord) {
     'sessionTranscripts'
   ]);
   const history = Array.isArray(stored.notesHistory) ? stored.notesHistory : [];
-  const updatedHistory = [
-    noteRecord,
-    ...history.filter((r) => r && r.id !== noteRecord.id)
-  ].slice(0, 30);
-
   const sessionMap =
     stored.sessionTranscripts && typeof stored.sessionTranscripts === 'object'
       ? { ...stored.sessionTranscripts }
       : {};
-  if (noteRecord.sessionId) {
-    sessionMap[noteRecord.sessionId] = noteRecord;
+  const existing =
+    (noteRecord.sessionId && sessionMap[noteRecord.sessionId]) ||
+    history.find(
+      (r) =>
+        r &&
+        (r.id === noteRecord.id ||
+          (noteRecord.sessionId && r.sessionId === noteRecord.sessionId))
+    ) ||
+    null;
+
+  const mergedRecord = existing
+    ? withSessionMetadata(
+        {
+          ...noteRecord,
+          id: existing.id || noteRecord.id,
+          createdAt: existing.createdAt || noteRecord.createdAt
+        },
+        null,
+        existing
+      )
+    : withSessionMetadata(noteRecord, null, null);
+
+  const updatedHistory = [
+    mergedRecord,
+    ...history.filter(
+      (r) =>
+        r &&
+        r.id !== mergedRecord.id &&
+        !(mergedRecord.sessionId && r.sessionId === mergedRecord.sessionId)
+    )
+  ].slice(0, 30);
+
+  if (mergedRecord.sessionId) {
+    sessionMap[mergedRecord.sessionId] = mergedRecord;
   }
 
   await chrome.storage.local.set({
-    latestNotes: noteRecord,
+    latestNotes: mergedRecord,
     notesHistory: updatedHistory,
     sessionTranscripts: sessionMap
   });
 
-  const pendingRecords = await queuePendingWebsiteSync(noteRecord);
-  return { history: updatedHistory, pendingRecords };
+  const pendingRecords = await queuePendingWebsiteSync(mergedRecord);
+  return { history: updatedHistory, pendingRecords, record: mergedRecord };
 }
 
 async function pushPartialSyncToOpenWebsiteTabs(pendingRecords) {
@@ -703,6 +730,20 @@ function cleanCapturedTitle(rawTitle, sourceHost) {
   return title;
 }
 
+function pickBestSessionTitle(candidates, sourceHost) {
+  let firstNonEmpty = '';
+  for (const raw of candidates) {
+    const t = typeof raw === 'string' ? raw.trim() : '';
+    if (!t) continue;
+    if (!firstNonEmpty) firstNonEmpty = t;
+    const cleaned = cleanCapturedTitle(t, sourceHost);
+    if (cleaned && !isGenericCapturedTitle(cleaned, sourceHost)) {
+      return cleaned;
+    }
+  }
+  return firstNonEmpty || 'Online Class';
+}
+
 function withSessionMetadata(record, sessionState, existingRecord) {
   if (!record) return record;
   const sourceUrl =
@@ -716,17 +757,20 @@ function withSessionMetadata(record, sessionState, existingRecord) {
     record.sourceHost ||
     deriveHostFromUrl(sourceUrl) ||
     '';
-  const rawTitle =
-    (existingRecord && (existingRecord.originalTitle || existingRecord.title || existingRecord.tabTitle)) ||
-    (sessionState && (sessionState.originalTitle || sessionState.title || sessionState.tabTitle)) ||
-    record.originalTitle ||
-    record.title ||
-    record.tabTitle ||
-    '';
-  const cleaned = cleanCapturedTitle(rawTitle, sourceHost);
-  const resolvedTitle = cleaned && !isGenericCapturedTitle(cleaned, sourceHost)
-    ? cleaned
-    : (rawTitle && String(rawTitle).trim()) || 'Online Class';
+  const resolvedTitle = pickBestSessionTitle(
+    [
+      existingRecord && existingRecord.originalTitle,
+      existingRecord && existingRecord.title,
+      existingRecord && existingRecord.tabTitle,
+      sessionState && sessionState.originalTitle,
+      sessionState && sessionState.title,
+      sessionState && sessionState.tabTitle,
+      record.originalTitle,
+      record.title,
+      record.tabTitle
+    ],
+    sourceHost
+  );
   return {
     ...record,
     title: resolvedTitle,
@@ -737,7 +781,7 @@ function withSessionMetadata(record, sessionState, existingRecord) {
   };
 }
 
-async function captureClassTitleAndSource(tab) {
+async function attemptCaptureClassTitleAndSource(tab) {
   const fullUrl = tab && tab.url ? String(tab.url).trim() : '';
   const fallbackHost = deriveHostFromUrl(fullUrl);
   const rawDocFallback = (tab && tab.title) || '';
@@ -908,6 +952,33 @@ async function captureClassTitleAndSource(tab) {
     originalTitle: fallbackTitle,
     sourceUrl: fullUrl,
     sourceHost: fallbackHost
+  };
+}
+
+async function captureClassTitleAndSource(tab, options = {}) {
+  const retryIfGeneric = options.retryIfGeneric !== false;
+  const first = await attemptCaptureClassTitleAndSource(tab);
+  if (
+    !retryIfGeneric ||
+    (first && first.title && !isGenericCapturedTitle(first.title, first.sourceHost))
+  ) {
+    return first;
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  let refreshedTab = tab;
+  if (tab && typeof tab.id === 'number' && chrome.tabs && chrome.tabs.get) {
+    refreshedTab = await chrome.tabs.get(tab.id).catch(() => tab);
+  }
+  const second = await attemptCaptureClassTitleAndSource(refreshedTab);
+  if (second && second.title && !isGenericCapturedTitle(second.title, second.sourceHost)) {
+    return second;
+  }
+  return {
+    title: 'Online Class',
+    originalTitle: 'Online Class',
+    sourceUrl: (second && second.sourceUrl) || (first && first.sourceUrl) || '',
+    sourceHost: (second && second.sourceHost) || (first && first.sourceHost) || ''
   };
 }
 
@@ -2255,6 +2326,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
 
+        case 'UPDATE_SESSION_TITLE': {
+          const currentState = await getRecordingState();
+          const curHost = currentState.sourceHost || deriveHostFromUrl(currentState.sourceUrl || message.sourceUrl || '');
+          const incomingHost = message.sourceHost || deriveHostFromUrl(message.sourceUrl || '') || curHost;
+          const incomingRaw = message.originalTitle || message.title || '';
+          const incomingClean = cleanCapturedTitle(incomingRaw, incomingHost);
+          const curTitle = currentState.originalTitle || currentState.title || '';
+          const curIsGeneric = !curTitle || isGenericCapturedTitle(curTitle, curHost);
+          if (incomingClean && !isGenericCapturedTitle(incomingClean, incomingHost) && curIsGeneric) {
+            const nextUrl = currentState.sourceUrl || message.sourceUrl || '';
+            const nextHost = currentState.sourceHost || incomingHost || '';
+            await setRecordingState({
+              title: incomingClean,
+              originalTitle: incomingClean,
+              tabTitle: incomingClean,
+              sourceUrl: nextUrl,
+              sourceHost: nextHost
+            });
+            try {
+              await chrome.runtime.sendMessage({
+                target: 'offscreen',
+                type: 'OFFSCREEN_UPDATE_METADATA',
+                title: incomingClean,
+                originalTitle: incomingClean,
+                sourceUrl: nextUrl,
+                sourceHost: nextHost
+              });
+            } catch (_) {}
+          }
+          sendResponse({ ok: true });
+          return;
+        }
+
         case 'CHUNK_TRANSCRIPT_PROGRESS': {
           // Immediately save partial transcript under sessionId & push progressively to Saved Transcripts
           const partialRecord = message.payload;
@@ -2266,6 +2370,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               return;
             }
             const currentState = await getRecordingState();
+            const storedMeta = await chrome.storage.local.get(['sessionTranscripts', 'notesHistory']);
+            const sessMap =
+              storedMeta.sessionTranscripts && typeof storedMeta.sessionTranscripts === 'object'
+                ? storedMeta.sessionTranscripts
+                : {};
+            const histArr = Array.isArray(storedMeta.notesHistory) ? storedMeta.notesHistory : [];
+            const existingRecord =
+              (partialRecord.sessionId && sessMap[partialRecord.sessionId]) ||
+              histArr.find(
+                (r) =>
+                  r &&
+                  (r.id === partialRecord.id ||
+                    (partialRecord.sessionId && r.sessionId === partialRecord.sessionId))
+              ) ||
+              null;
             const normalizedRecord = withSessionMetadata({
               ...partialRecord,
               pendingChunks: realPending,
@@ -2275,7 +2394,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               ).filter((ch) => isRealPendingChunk(ch, partialRecord.errorKind)),
               status: realPending.length > 0 ? 'incomplete' : 'complete',
               errorKind: realPending.length > 0 ? partialRecord.errorKind || '' : ''
-            }, currentState);
+            }, currentState, existingRecord);
             const { pendingRecords } = await saveSessionTranscriptRecord(normalizedRecord);
             await pushPartialSyncToOpenWebsiteTabs(pendingRecords);
             await setRecordingState({
@@ -2337,6 +2456,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           });
           await setBadge('...', '#52525b');
 
+          const retryHost =
+            (existingRecord && existingRecord.sourceHost) ||
+            deriveHostFromUrl((existingRecord && existingRecord.sourceUrl) || '') ||
+            '';
+          const retryTitle = pickBestSessionTitle(
+            [
+              existingRecord && existingRecord.originalTitle,
+              existingRecord && existingRecord.title,
+              existingRecord && existingRecord.tabTitle
+            ],
+            retryHost
+          );
           const retryResp = await chrome.runtime.sendMessage({
             target: 'offscreen',
             type: 'OFFSCREEN_RETRY_PENDING',
@@ -2348,8 +2479,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               (existingRecord && existingRecord.language) ||
               settings.notesLanguage ||
               'hinglish',
-            tabTitle:
-              (existingRecord && existingRecord.tabTitle) || 'Online Class',
+            title: retryTitle,
+            originalTitle: retryTitle,
+            tabTitle: retryTitle,
+            sourceUrl: (existingRecord && existingRecord.sourceUrl) || '',
+            sourceHost: retryHost,
             existingRecord
           });
 
@@ -2567,7 +2701,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           });
 
           if (updatedRecord) {
-            const pendingRecords = await queuePendingWebsiteSync(updatedRecord);
+            const curStateMeta = await getRecordingState();
+            const normalizedCleared = withSessionMetadata(updatedRecord, curStateMeta, updatedRecord);
+            const pendingRecords = await queuePendingWebsiteSync(normalizedCleared);
             await pushPartialSyncToOpenWebsiteTabs(pendingRecords);
           }
 
@@ -2691,6 +2827,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
 
           const sessionStatus = failedCount > 0 ? 'incomplete' : 'complete';
+          const storedMeta = await chrome.storage.local.get(['sessionTranscripts', 'notesHistory']);
+          const sessMap =
+            storedMeta.sessionTranscripts && typeof storedMeta.sessionTranscripts === 'object'
+              ? storedMeta.sessionTranscripts
+              : {};
+          const histArr = Array.isArray(storedMeta.notesHistory) ? storedMeta.notesHistory : [];
+          const existingRecord =
+            noteRecord &&
+            ((noteRecord.sessionId && sessMap[noteRecord.sessionId]) ||
+              histArr.find(
+                (r) =>
+                  r &&
+                  (r.id === noteRecord.id ||
+                    (noteRecord.sessionId && r.sessionId === noteRecord.sessionId))
+              )) ||
+            null;
           const normalizedNoteRecord = noteRecord
             ? withSessionMetadata({
                 ...noteRecord,
@@ -2698,7 +2850,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 failedChunks: realFailedList,
                 status: sessionStatus,
                 errorKind: failedCount > 0 ? noteRecord.errorKind || '' : ''
-              }, state)
+              }, state, existingRecord)
             : noteRecord;
           const lastRecordedSec =
             normalizedNoteRecord && typeof normalizedNoteRecord.lastRecordedTime === 'number'

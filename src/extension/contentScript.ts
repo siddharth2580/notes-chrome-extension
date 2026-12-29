@@ -202,6 +202,7 @@ export const CONTENT_JS = `(() => {
     sessionOriginalTitle: '',
     sessionSourceUrl: '',
     sessionSourceHost: '',
+    titleRetryTimer: null,
 
     // Dragging & layout listeners
     dragging: false,
@@ -458,7 +459,11 @@ export const CONTENT_JS = `(() => {
     },
 
     captureClassTitleAndSource(forceFresh = false) {
-      if (!forceFresh && this.sessionTitle) {
+      if (
+        !forceFresh &&
+        this.sessionTitle &&
+        !this.isGenericClassTitle(this.sessionTitle, this.sessionSourceHost)
+      ) {
         return {
           title: this.sessionTitle,
           originalTitle: this.sessionOriginalTitle || this.sessionTitle,
@@ -2563,6 +2568,8 @@ export const CONTENT_JS = `(() => {
         this.sessionOriginalTitle = '';
         this.sessionSourceUrl = '';
         this.sessionSourceHost = '';
+        clearTimeout(this.titleRetryTimer);
+        this.titleRetryTimer = null;
         this.localMode = 'idle';
       };
 
@@ -2585,24 +2592,59 @@ export const CONTENT_JS = `(() => {
       this.recordedUntil =
         state && typeof state.recordedUntil === 'number' ? state.recordedUntil : 0;
 
+      clearTimeout(this.titleRetryTimer);
+      this.titleRetryTimer = null;
+
       // Lock session title/source captured at Start so SPA navigation cannot overwrite it
+      const stateHost =
+        (state && state.sourceHost) ||
+        String(window.location.hostname || '').replace(/^www\\./i, '');
+      const stateUrl = (state && state.sourceUrl) || String(window.location.href || '');
       const stateTitle =
         (state && (state.originalTitle || state.title || state.tabTitle)) || '';
-      if (!this.sessionTitle) {
-        if (stateTitle && !this.isGenericClassTitle(stateTitle, state && state.sourceHost)) {
-          this.sessionTitle = this.cleanClassTitle(stateTitle, state && state.sourceHost) || stateTitle;
+      if (!this.sessionTitle || this.isGenericClassTitle(this.sessionTitle, this.sessionSourceHost)) {
+        if (stateTitle && !this.isGenericClassTitle(stateTitle, stateHost)) {
+          this.sessionTitle = this.cleanClassTitle(stateTitle, stateHost) || stateTitle;
           this.sessionOriginalTitle = this.sessionTitle;
-          this.sessionSourceUrl = (state && state.sourceUrl) || String(window.location.href || '');
-          this.sessionSourceHost =
-            (state && state.sourceHost) ||
-            String(window.location.hostname || '').replace(/^www\\./i, '');
+          this.sessionSourceUrl = stateUrl;
+          this.sessionSourceHost = stateHost;
         } else {
           const captured = this.captureClassTitleAndSource(true);
-          this.sessionTitle = (stateTitle && stateTitle !== 'Online Class') ? stateTitle : captured.title;
+          this.sessionTitle =
+            captured.title && !this.isGenericClassTitle(captured.title, captured.sourceHost)
+              ? captured.title
+              : (stateTitle && stateTitle.trim()) || captured.title || 'Online Class';
           this.sessionOriginalTitle = this.sessionTitle;
-          this.sessionSourceUrl = (state && state.sourceUrl) || captured.sourceUrl;
-          this.sessionSourceHost = (state && state.sourceHost) || captured.sourceHost;
+          this.sessionSourceUrl = stateUrl || captured.sourceUrl;
+          this.sessionSourceHost = stateHost || captured.sourceHost;
         }
+      }
+
+      if (this.isGenericClassTitle(this.sessionOriginalTitle || this.sessionTitle, this.sessionSourceHost)) {
+        this.titleRetryTimer = setTimeout(() => {
+          this.titleRetryTimer = null;
+          if (!this.isGenericClassTitle(this.sessionOriginalTitle || this.sessionTitle, this.sessionSourceHost)) {
+            return;
+          }
+          const retryCaptured = this.captureClassTitleAndSource(true);
+          if (
+            retryCaptured &&
+            retryCaptured.title &&
+            !this.isGenericClassTitle(retryCaptured.title, retryCaptured.sourceHost)
+          ) {
+            this.sessionTitle = retryCaptured.title;
+            this.sessionOriginalTitle = retryCaptured.originalTitle || retryCaptured.title;
+            this.sessionSourceUrl = this.sessionSourceUrl || retryCaptured.sourceUrl;
+            this.sessionSourceHost = this.sessionSourceHost || retryCaptured.sourceHost;
+            this.sendMsg({
+              type: 'UPDATE_SESSION_TITLE',
+              title: this.sessionTitle,
+              originalTitle: this.sessionOriginalTitle,
+              sourceUrl: this.sessionSourceUrl,
+              sourceHost: this.sessionSourceHost
+            });
+          }
+        }, 1000);
       }
 
       this.isSeeking = false;

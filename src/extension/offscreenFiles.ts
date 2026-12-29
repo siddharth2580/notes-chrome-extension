@@ -1896,6 +1896,24 @@ function mergeVerbatimChunks(tabTitle, chunks, maxVideoEndSec) {
   };
 }
 
+function isGenericSessionTitle(raw) {
+  const t = String(raw || '').trim().toLowerCase();
+  if (!t || t.length < 2) return true;
+  return new Set([
+    'online class', 'online class transcript', 'untitled', 'untitled class',
+    'recorded lecture', 'home', 'dashboard', 'course', 'courses', 'lesson',
+    'lecture', 'player', 'video', 'watch', 'live', 'class'
+  ]).has(t);
+}
+
+function getSafeSessionTitle(fallback) {
+  for (const c of [activeOriginalTitle, activeTabTitle, fallback]) {
+    const t = typeof c === 'string' ? c.trim() : '';
+    if (t) return t;
+  }
+  return 'Online Class';
+}
+
 function buildSessionPayload(merged, durationSeconds, isPartial) {
   const pendingList = getPendingChunksArray();
   const realFailedChunks = (merged.failedChunks || []).filter(isRealPendingEntry);
@@ -1917,14 +1935,21 @@ function buildSessionPayload(merged, durationSeconds, isPartial) {
     ...successfulEnds,
     0
   );
+  const sessionTitle =
+    typeof activeOriginalTitle === 'string' && activeOriginalTitle.trim()
+      ? activeOriginalTitle.trim()
+      : getSafeSessionTitle(merged && merged.title);
+  if (!activeOriginalTitle && sessionTitle) {
+    activeOriginalTitle = sessionTitle;
+  }
   return {
     id: currentRecordId || \`transcript-\${currentSessionId || Date.now()}\`,
     sessionId: currentSessionId,
-    title: activeOriginalTitle || merged.title,
-    originalTitle: activeOriginalTitle || merged.title,
-    tabTitle: activeTabTitle || activeOriginalTitle || merged.title,
-    sourceUrl: activeSourceUrl,
-    sourceHost: activeSourceHost,
+    title: sessionTitle,
+    originalTitle: sessionTitle,
+    tabTitle: sessionTitle,
+    sourceUrl: activeSourceUrl || '',
+    sourceHost: activeSourceHost || '',
     createdAt: currentCreatedAt || new Date().toISOString(),
     durationSeconds: resolvedDuration,
     provider: 'Gemini 2.5 Flash',
@@ -3105,12 +3130,32 @@ async function startCapture({
 
   activeApiKey = apiKey || '';
   activeNotesLanguage = notesLanguage || 'hinglish';
-  const resolvedStartTitle =
-    (appendRecord && (appendRecord.originalTitle || appendRecord.title || appendRecord.tabTitle)) ||
-    originalTitle ||
-    title ||
-    tabTitle ||
-    'Online Class';
+  const titleCandidates = [
+    appendRecord && appendRecord.originalTitle,
+    appendRecord && appendRecord.title,
+    appendRecord && appendRecord.tabTitle,
+    originalTitle,
+    title,
+    tabTitle
+  ];
+  let resolvedStartTitle = '';
+  for (const c of titleCandidates) {
+    const t = typeof c === 'string' ? c.trim() : '';
+    if (t && !isGenericSessionTitle(t)) {
+      resolvedStartTitle = t;
+      break;
+    }
+  }
+  if (!resolvedStartTitle) {
+    for (const c of titleCandidates) {
+      const t = typeof c === 'string' ? c.trim() : '';
+      if (t) {
+        resolvedStartTitle = t;
+        break;
+      }
+    }
+  }
+  if (!resolvedStartTitle) resolvedStartTitle = 'Online Class';
   activeTabTitle = resolvedStartTitle;
   activeOriginalTitle = resolvedStartTitle;
   activeSourceUrl = (appendRecord && appendRecord.sourceUrl) || sourceUrl || '';
@@ -3287,12 +3332,22 @@ async function stopCaptureAndFinalize({
   try {
     activeApiKey = apiKey || activeApiKey;
     activeNotesLanguage = notesLanguage || activeNotesLanguage;
-    // Keep the session title/source locked from Start; only fill if missing
-    if (!activeOriginalTitle) {
-      activeOriginalTitle = originalTitle || title || tabTitle || activeTabTitle || 'Online Class';
+    // Keep the session title/source locked from Start; only fill if missing or generic
+    const incomingStopTitle = [originalTitle, title, tabTitle].find(
+      (c) => typeof c === 'string' && c.trim() && !isGenericSessionTitle(c)
+    );
+    if (!activeOriginalTitle || isGenericSessionTitle(activeOriginalTitle)) {
+      activeOriginalTitle =
+        (incomingStopTitle && incomingStopTitle.trim()) ||
+        activeOriginalTitle ||
+        originalTitle ||
+        title ||
+        tabTitle ||
+        activeTabTitle ||
+        'Online Class';
     }
-    if (!activeTabTitle || activeTabTitle === 'Online Class') {
-      activeTabTitle = activeOriginalTitle || tabTitle || activeTabTitle;
+    if (!activeTabTitle || isGenericSessionTitle(activeTabTitle)) {
+      activeTabTitle = activeOriginalTitle || tabTitle || 'Online Class';
     }
     if (!activeSourceUrl && sourceUrl) activeSourceUrl = sourceUrl;
     if (!activeSourceHost && sourceHost) activeSourceHost = sourceHost;
@@ -3477,11 +3532,16 @@ async function runAutoPendingRetry() {
   if (isRetryingPending || isProcessing || pendingChunksMap.size === 0 || !activeApiKey) return;
   isRetryingPending = true;
   try {
+    const safeTitle = getSafeSessionTitle(activeTabTitle);
     const res = await retryFailedChunks({
       sessionId: currentSessionId,
       apiKey: activeApiKey,
       notesLanguage: activeNotesLanguage,
-      tabTitle: activeTabTitle
+      title: safeTitle,
+      originalTitle: safeTitle,
+      tabTitle: safeTitle,
+      sourceUrl: activeSourceUrl,
+      sourceHost: activeSourceHost
     });
     if (res && res.ok && res.payload) {
       await chrome.runtime.sendMessage({
@@ -3501,16 +3561,49 @@ async function retryFailedChunks({
   chunkIndex,
   apiKey,
   notesLanguage,
+  title: passedTitle,
+  originalTitle: passedOriginalTitle,
   tabTitle,
+  sourceUrl: passedSourceUrl,
+  sourceHost: passedSourceHost,
   existingRecord
 }) {
   const targetSession = sessionId || currentSessionId;
   const key = apiKey || activeApiKey;
   const lang = notesLanguage || activeNotesLanguage;
-  const title = tabTitle || activeTabTitle;
+  const retryTitleCandidate = [
+    existingRecord && existingRecord.originalTitle,
+    existingRecord && existingRecord.title,
+    existingRecord && existingRecord.tabTitle,
+    passedOriginalTitle,
+    passedTitle,
+    tabTitle
+  ].find((c) => typeof c === 'string' && c.trim() && !isGenericSessionTitle(c));
+  const title =
+    (retryTitleCandidate && retryTitleCandidate.trim()) ||
+    passedOriginalTitle ||
+    passedTitle ||
+    tabTitle ||
+    activeOriginalTitle ||
+    activeTabTitle ||
+    'Online Class';
 
   if (!key) {
     return { ok: false, error: 'Google Gemini API key is missing.' };
+  }
+
+  // Always fill missing/generic metadata even on same-session retry
+  if (!activeOriginalTitle || isGenericSessionTitle(activeOriginalTitle)) {
+    activeOriginalTitle = title;
+  }
+  if (!activeTabTitle || isGenericSessionTitle(activeTabTitle)) {
+    activeTabTitle = activeOriginalTitle || title;
+  }
+  if (!activeSourceUrl) {
+    activeSourceUrl = (existingRecord && existingRecord.sourceUrl) || passedSourceUrl || '';
+  }
+  if (!activeSourceHost) {
+    activeSourceHost = (existingRecord && existingRecord.sourceHost) || passedSourceHost || '';
   }
 
   // Restore session metadata if offscreen document was restarted after browser close
@@ -3520,13 +3613,10 @@ async function retryFailedChunks({
       (existingRecord && existingRecord.id) || \`transcript-\${targetSession}\`;
     currentCreatedAt =
       (existingRecord && existingRecord.createdAt) || new Date().toISOString();
-    const restoredTitle =
-      (existingRecord && (existingRecord.originalTitle || existingRecord.title || existingRecord.tabTitle)) ||
-      title;
-    activeTabTitle = restoredTitle;
-    activeOriginalTitle = restoredTitle;
-    activeSourceUrl = (existingRecord && existingRecord.sourceUrl) || activeSourceUrl || '';
-    activeSourceHost = (existingRecord && existingRecord.sourceHost) || activeSourceHost || '';
+    activeTabTitle = title;
+    activeOriginalTitle = title;
+    activeSourceUrl = (existingRecord && existingRecord.sourceUrl) || passedSourceUrl || activeSourceUrl || '';
+    activeSourceHost = (existingRecord && existingRecord.sourceHost) || passedSourceHost || activeSourceHost || '';
     activeNotesLanguage = lang;
     processedChunks = [];
     pendingChunksMap.clear();
@@ -3883,6 +3973,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === 'OFFSCREEN_UPDATE_API') {
     if (typeof message.apiKey === 'string') activeApiKey = message.apiKey;
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === 'OFFSCREEN_UPDATE_METADATA') {
+    const incomingTitle =
+      (typeof message.originalTitle === 'string' && message.originalTitle.trim()) ||
+      (typeof message.title === 'string' && message.title.trim()) ||
+      '';
+    if (
+      incomingTitle &&
+      !isGenericSessionTitle(incomingTitle) &&
+      (!activeOriginalTitle || isGenericSessionTitle(activeOriginalTitle))
+    ) {
+      activeOriginalTitle = incomingTitle;
+      activeTabTitle = incomingTitle;
+    }
+    if (!activeSourceUrl && typeof message.sourceUrl === 'string' && message.sourceUrl.trim()) {
+      activeSourceUrl = message.sourceUrl.trim();
+    }
+    if (!activeSourceHost && typeof message.sourceHost === 'string' && message.sourceHost.trim()) {
+      activeSourceHost = message.sourceHost.trim();
+    }
     sendResponse({ ok: true });
     return false;
   }
