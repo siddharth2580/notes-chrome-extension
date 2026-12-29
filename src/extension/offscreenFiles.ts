@@ -10,6 +10,21 @@ export const OFFSCREEN_HTML = `<!doctype html>
 </html>
 `;
 
+export const PRE_ROLL_WORKLET_JS = `class PreRollProcessor extends AudioWorkletProcessor {
+  process(inputs) {
+    const input = inputs && inputs[0];
+    const channel = input && input[0];
+    if (channel && channel.length > 0) {
+      const copy = new Float32Array(channel);
+      this.port.postMessage(copy, [copy.buffer]);
+    }
+    return true;
+  }
+}
+
+registerProcessor('pre-roll-processor', PreRollProcessor);
+`;
+
 export const OFFSCREEN_JS = `const CHUNK_DURATION_MS = 15 * 60 * 1000; // 15 minutes active audio per chunk
 const CHUNK_DURATION_SEC = 15 * 60; // 900 seconds
 const OVERLAP_DURATION_MS = 5 * 1000; // 5-second overlap between consecutive chunks
@@ -3000,7 +3015,10 @@ async function cleanupAudioResources() {
   }
   if (preRollProcessor) {
     try {
-      preRollProcessor.onaudioprocess = null;
+      preRollProcessor.port.onmessage = null;
+      preRollProcessor.port.close();
+    } catch (_) {}
+    try {
       preRollProcessor.disconnect();
     } catch (_) {}
     preRollProcessor = null;
@@ -3123,19 +3141,43 @@ async function startCapture({
   source.connect(analyserNode); // Tap raw audio BEFORE mute gain so silence detection works even when tab is muted
 
   // Rolling 5-second PCM pre-roll buffer tapped BEFORE mute gain (active only during silent pause)
-  if (typeof audioContext.createScriptProcessor === 'function') {
-    preRollProcessor = audioContext.createScriptProcessor(4096, 1, 1);
-    preRollSinkGain = audioContext.createGain();
-    preRollSinkGain.gain.value = 0;
-    preRollProcessor.onaudioprocess = (ev) => {
-      if (!isRecording || !isSilentPaused) return;
-      const inputBuf = ev && ev.inputBuffer;
-      if (!inputBuf) return;
-      pushPcmToPreRoll(inputBuf.getChannelData(0), inputBuf.sampleRate || audioContext.sampleRate);
-    };
-    source.connect(preRollProcessor);
-    preRollProcessor.connect(preRollSinkGain);
-    preRollSinkGain.connect(audioContext.destination);
+  if (audioContext.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+    try {
+      await audioContext.audioWorklet.addModule(chrome.runtime.getURL('pre-roll-worklet.js'));
+      preRollProcessor = new AudioWorkletNode(audioContext, 'pre-roll-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1]
+      });
+      preRollSinkGain = audioContext.createGain();
+      preRollSinkGain.gain.value = 0;
+      preRollProcessor.port.onmessage = (ev) => {
+        if (!isRecording || !isSilentPaused) return;
+        if (!audioContext) return;
+        pushPcmToPreRoll(ev.data, audioContext.sampleRate);
+      };
+      source.connect(preRollProcessor);
+      preRollProcessor.connect(preRollSinkGain);
+      preRollSinkGain.connect(audioContext.destination);
+    } catch (err) {
+      console.error('[Notes offscreen] Failed to initialize pre-roll AudioWorklet:', err);
+      if (preRollProcessor) {
+        try {
+          preRollProcessor.port.onmessage = null;
+          preRollProcessor.port.close();
+        } catch (_) {}
+        try {
+          preRollProcessor.disconnect();
+        } catch (_) {}
+        preRollProcessor = null;
+      }
+      if (preRollSinkGain) {
+        try {
+          preRollSinkGain.disconnect();
+        } catch (_) {}
+        preRollSinkGain = null;
+      }
+    }
   }
 
   gainNode = audioContext.createGain();
