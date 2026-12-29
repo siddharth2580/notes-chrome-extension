@@ -451,7 +451,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           },
           {
             heading: 'Smart Pause and Resume',
-            body: 'Notes pauses by itself when the video pauses, freezes, an ad plays, or the teacher is silent for 20 seconds (for example during a break). It resumes automatically when speech returns, in the same transcript. You can also use Skip Break to jump ahead. Skipped or silent parts are marked as [NOT RECORDED] with the reason.',
+            body: 'Notes pauses by itself when the video pauses, freezes, an ad plays, or the teacher is silent for 20 seconds (for example during a break). It resumes automatically when speech returns, in the same transcript. You can also use Skip Break to jump ahead. Skipped or silent parts are marked as [NOT RECORDED] with the reason. If a class freezes and you refresh the page, Notes shows where it stopped and continues in the same transcript when you press play. Each transcript keeps the class title, which you can rename in Saved Transcripts.',
           },
         ],
         companionNotePrefix: 'Want notes? Paste your transcript into',
@@ -516,7 +516,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           },
           {
             heading: '2. Saved Locally in Saved Transcripts',
-            body: 'Your transcript is saved only in your browser (localStorage and IndexedDB). Audio of parts that could not be transcribed (for example due to an API limit) is kept temporarily on your device and deleted after it is transcribed or cleared. Silent parts are not sent to Gemini.',
+            body: 'Your transcript is saved only in your browser (localStorage and IndexedDB). Notes saves the class title and the website address (host) of the page you record, only in your browser together with the transcript. They are not sent to any Siddharth Productions server. Audio of parts that could not be transcribed (for example due to an API limit) is kept temporarily on your device and deleted after it is transcribed or cleared. Silent parts are not sent to Gemini.',
           },
           {
             heading: '3. Strict Local API Key Storage',
@@ -649,6 +649,21 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
             question: 'How do I skip a break?',
             answer:
               'Just seek forward past the break or click Skip Break on the floating widget. Notes never auto-stops on a forward skip — it logs the missed range as [NOT RECORDED: skipped] and resumes recording from the new position.',
+          },
+          {
+            question: 'What if my class freezes and I refresh the page?',
+            answer:
+              "The Notes bar comes back and shows 'Recorded up to HH:MM:SS'. Move the video to that time (or 5-10 seconds before it) and press play. Recording continues in the same transcript. If you jump ahead, the skipped part is marked as [NOT RECORDED].",
+          },
+          {
+            question: 'Can I rename a transcript?',
+            answer:
+              'Yes. Click the pencil icon next to the title in Saved Transcripts. You can reset to the original class title anytime.',
+          },
+          {
+            question: 'Where does the class title come from?',
+            answer:
+              "Notes reads the video or lesson title from the page when you start recording. If it cannot find one, it shows 'Untitled class'.",
           },
         ],
       },
@@ -908,7 +923,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           },
           {
             heading: 'Smart Pause and Resume',
-            body: 'Video pause hone, freeze hone, ad chalne ya teacher ke 20 seconds tak chup rehne par (jaise break ke dauran) Notes khud pause ho jaata hai. Aawaz wapas aate hi usi transcript mein automatically resume ho jaata hai. Aap aage badhne ke liye Skip Break bhi use kar sakte hain. Skipped ya silent parts reason ke saath [NOT RECORDED] mark hote hain.',
+            body: 'Video pause hone, freeze hone, ad chalne ya teacher ke 20 seconds tak chup rehne par (jaise break ke dauran) Notes khud pause ho jaata hai. Aawaz wapas aate hi usi transcript mein automatically resume ho jaata hai. Aap aage badhne ke liye Skip Break bhi use kar sakte hain. Skipped ya silent parts reason ke saath [NOT RECORDED] mark hote hain. Agar koi class freeze ho jaaye aur aap page refresh karein, to Notes dikhata hai ki kahan ruka tha aur play karne par usi transcript mein continue karta hai. Har transcript apna class title rakhta hai, jise aap Saved Transcripts mein rename kar sakte hain.',
           },
         ],
         companionNotePrefix: 'Notes chahiye? Apna transcript paste karein:',
@@ -973,7 +988,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           },
           {
             heading: '2. Saved Transcripts Mein Local Storage',
-            body: 'Aapka transcript sirf aapke browser mein (localStorage aur IndexedDB) save hota hai. Jo parts transcribe nahi ho paaye (jaise API limit ki wajah se) unki audio temporarily aapke device par rakhi jaati hai aur transcribe hone ya clear karne ke baad delete ho jaati hai. Silent parts Gemini ko nahi bheje jaate.',
+            body: 'Aapka transcript sirf aapke browser mein (localStorage aur IndexedDB) save hota hai. Notes jis page ko aap record karte hain uska class title aur website address (host) sirf aapke browser mein transcript ke saath save karta hai. Yeh kisi bhi Siddharth Productions server par nahi bheje jaate. Jo parts transcribe nahi ho paaye (jaise API limit ki wajah se) unki audio temporarily aapke device par rakhi jaati hai aur transcribe hone ya clear karne ke baad delete ho jaati hai. Silent parts Gemini ko nahi bheje jaate.',
           },
           {
             heading: '3. API Key Sirf chrome.storage.local Mein',
@@ -1106,6 +1121,21 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
             question: 'Break kaise skip karein?',
             answer:
               'Break ke aage seedha seek karein ya floating widget par Skip Break dabayein. Forward skip par recording kabhi auto-stop nahi hoti — missed range ko [NOT RECORDED: skipped] mark karke nayi position se recording resume ho jaati hai.',
+          },
+          {
+            question: 'Agar meri class freeze ho jaaye aur main page refresh kar doon to kya hoga?',
+            answer:
+              "Notes bar wapas aa jaata hai aur 'Recorded up to HH:MM:SS' dikhata hai. Video ko us time (ya 5-10 seconds pehle) par le jaakar play karein. Recording usi transcript mein continue hoti hai. Agar aap aage jump karte hain, to skipped part [NOT RECORDED] mark hota hai.",
+          },
+          {
+            question: 'Kya main transcript rename kar sakta hoon?',
+            answer:
+              'Haan. Saved Transcripts mein title ke paas pencil icon par click karein. Aap kabhi bhi original class title par reset kar sakte hain.',
+          },
+          {
+            question: 'Class title kahan se aata hai?',
+            answer:
+              "Jab aap recording shuru karte hain, Notes page se video ya lesson ka title padhta hai. Agar koi title nahi milta, to yeh 'Untitled class' dikhata hai.",
           },
         ],
       },

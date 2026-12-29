@@ -779,15 +779,15 @@ export const POPUP_HTML = `<!doctype html>
         </div>
 
         <div class="field">
-          <span id="notesLangLabel" class="label">Notes Language</span>
-          <div class="seg-toggle" role="group" aria-label="Notes Language">
+          <span id="notesLangLabel" class="label">Transcript Language</span>
+          <div class="seg-toggle" role="group" aria-label="Transcript Language">
             <button id="langHinglishBtn" class="seg-btn active" type="button">Hinglish</button>
             <button id="langEnglishBtn" class="seg-btn" type="button">English</button>
           </div>
         </div>
 
         <div id="speedBanner" class="speed-callout">
-          Recommended: Set video playback speed to 1.5x to save time and generate notes faster.
+          Recommended: Set video playback speed to 1.5x to save time.
         </div>
       </section>
 
@@ -865,9 +865,8 @@ export const POPUP_JS = `const UI_COPY = {
     invalidDuration: 'Enter video length as MM:SS, HH:MM:SS, or minutes (e.g., 19:59, 03:02:48, or 180).',
     optionalHint: 'Optional',
     detectedPrefix: 'Auto-detected',
-    notesLangLabel: 'Notes Language',
-    speedBanner:
-      'Recommended: Set video playback speed to 1.5x to save time and generate notes faster.',
+    notesLangLabel: 'Transcript Language',
+    speedBanner: 'Recommended: Set video playback speed to 1.5x to save time.',
     statusReady: 'Ready to record active class tab.',
     statusStarting: 'Starting smart background capture...',
     statusCountdown: 'Recording starts in',
@@ -931,9 +930,8 @@ export const POPUP_JS = `const UI_COPY = {
     invalidDuration: 'Video length MM:SS, HH:MM:SS, ya minutes mein daalein (jaise 19:59, 03:02:48, ya 180).',
     optionalHint: 'Optional',
     detectedPrefix: 'Auto-detected',
-    notesLangLabel: 'Notes ki Bhasha',
-    speedBanner:
-      'Recommended: Video ki speed 1.5x set karein taaki aapka time bache aur notes jaldi ban sakein.',
+    notesLangLabel: 'Transcript Language',
+    speedBanner: 'Recommended: Video ki speed 1.5x set karein taaki time bache.',
     statusReady: 'Active class tab record karne ke liye ready hai.',
     statusStarting: 'Background recording shuru ho rahi hai...',
     statusCountdown: 'Recording shuru ho rahi hai',
