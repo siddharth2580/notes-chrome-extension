@@ -787,7 +787,7 @@ export const POPUP_HTML = `<!doctype html>
         </div>
 
         <div id="speedBanner" class="speed-callout">
-          Recommended: Set video playback speed to 1.5x to save time.
+          Recommended: 1.5x. You can use up to 2x for clear speakers; use 1x to 1.25x for fast speech, code or technical terms.
         </div>
       </section>
 
@@ -866,7 +866,7 @@ export const POPUP_JS = `const UI_COPY = {
     optionalHint: 'Optional',
     detectedPrefix: 'Auto-detected',
     notesLangLabel: 'Transcript Language',
-    speedBanner: 'Recommended: Set video playback speed to 1.5x to save time.',
+    speedBanner: 'Recommended: 1.5x. You can use up to 2x for clear speakers; use 1x to 1.25x for fast speech, code or technical terms.',
     statusReady: 'Ready to record active class tab.',
     statusStarting: 'Starting smart background capture...',
     statusCountdown: 'Recording starts in',
@@ -931,7 +931,7 @@ export const POPUP_JS = `const UI_COPY = {
     optionalHint: 'Optional',
     detectedPrefix: 'Auto-detected',
     notesLangLabel: 'Transcript Language',
-    speedBanner: 'Recommended: Video ki speed 1.5x set karein taaki time bache.',
+    speedBanner: 'Recommended: 1.5x. Clear speakers ke liye 2x tak use kar sakte hain; fast speech, code ya technical terms ke liye 1x se 1.25x use karein.',
     statusReady: 'Active class tab record karne ke liye ready hai.',
     statusStarting: 'Background recording shuru ho rahi hai...',
     statusCountdown: 'Recording shuru ho rahi hai',

@@ -197,7 +197,25 @@ export const WEBSITE_BRIDGE_JS = `(function () {
 
     const byId = new Map();
     for (const r of localRows) byId.set(r.id, r);
-    for (const r of idbRows) byId.set(r.id, r);
+    for (const r of idbRows) {
+      const local = byId.get(r.id);
+      if (!local) {
+        byId.set(r.id, r);
+      } else {
+        const sUrl = r.sourceUrl || local.sourceUrl || '';
+        const sHost = r.sourceHost || local.sourceHost || deriveHostFromUrl(sUrl) || '';
+        const realOrig = pickFirstRealTitle([r.originalTitle, local.originalTitle], sHost);
+        const realTitle = pickFirstRealTitle([r.title, local.title, realOrig], sHost);
+        byId.set(r.id, {
+          ...r,
+          sessionId: r.sessionId || local.sessionId,
+          sourceUrl: sUrl,
+          sourceHost: sHost,
+          originalTitle: realOrig || undefined,
+          title: realTitle || ''
+        });
+      }
+    }
     return Array.from(byId.values());
   }
 
@@ -274,15 +292,33 @@ export const WEBSITE_BRIDGE_JS = `(function () {
       });
     } catch (_) {}
 
+    const primaryId = mergedRecords[0].id;
+
     window.postMessage(
       {
         source: 'NOTES_EXTENSION_BRIDGE',
         type: 'TRANSCRIPT_SYNCED',
-        id: mergedRecords[0].id,
+        id: primaryId,
         records: mergedRecords
       },
       window.location.origin
     );
+
+    try {
+      window.dispatchEvent(
+        new CustomEvent('notes:transcripts-updated', {
+          detail: { id: primaryId, records: mergedRecords, source: 'bridge' }
+        })
+      );
+    } catch (_) {}
+
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('notes_transcripts_sync');
+        ch.postMessage({ type: 'TRANSCRIPTS_UPDATED', id: primaryId });
+        ch.close();
+      }
+    } catch (_) {}
   }
 
   async function pullAllPendingSyncs(switchTabIfFound) {

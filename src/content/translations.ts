@@ -568,7 +568,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           {
             question: 'Why is 1.5x speed recommended?',
             answer:
-              '1.5x saves time and works well for clear speech. For fast speakers, heavy technical terms or code, use 1x or 1.25x for the best accuracy.',
+              '1.5x saves time and works well for clear speech. For fast speakers, heavy technical terms or code, use 1x or 1.25x for the best accuracy. 2x saves more time but may reduce accuracy for names, numbers and technical terms. Test a few minutes first.',
           },
           {
             question: 'Do the timestamps match my video?',
@@ -1040,7 +1040,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           {
             question: '1.5x speed kyun recommended hai?',
             answer:
-              '1.5x time bachata hai aur clear speech ke liye achha kaam karta hai. Fast speakers, zyada technical terms ya code ke liye best accuracy ke liye 1x ya 1.25x use karein.',
+              '1.5x time bachata hai aur clear speech ke liye achha kaam karta hai. Fast speakers, zyada technical terms ya code ke liye best accuracy ke liye 1x ya 1.25x use karein. 2x zyada time bachata hai lekin names, numbers aur technical terms ki accuracy kam ho sakti hai. Pehle kuch minute test kar lein.',
           },
           {
             question: 'Kya timestamps mere video se match karte hain?',

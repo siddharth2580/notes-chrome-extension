@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, ExternalLink, Info } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { ExtensionPreview } from './components/ExtensionPreview';
@@ -15,7 +15,10 @@ import { downloadNotesExtensionZip } from './extension/extensionFiles';
 import {
   getAllTranscripts,
   LOCAL_STORAGE_KEY,
+  mergeTranscriptRecord,
   saveManyTranscripts,
+  TRANSCRIPTS_BROADCAST_CHANNEL,
+  TRANSCRIPTS_UPDATED_EVENT,
   type SavedTranscriptRecord,
 } from './lib/transcriptDb';
 
@@ -38,30 +41,64 @@ export default function App() {
   const [transcripts, setTranscripts] = useState<SavedTranscriptRecord[]>([]);
   const [selectedTranscriptId, setSelectedTranscriptId] = useState<string | null>(null);
   const [syncedNotice, setSyncedNotice] = useState(false);
+  const transcriptsRef = useRef<SavedTranscriptRecord[]>([]);
+
+  useEffect(() => {
+    transcriptsRef.current = transcripts;
+  }, [transcripts]);
 
   const t = TRANSLATIONS[language];
+
+  const applyTranscriptsList = useCallback((rows: SavedTranscriptRecord[], preferredId?: string) => {
+    transcriptsRef.current = rows;
+    setTranscripts(rows);
+    setSelectedTranscriptId((prev) => {
+      if (preferredId && rows.some((r) => r.id === preferredId)) {
+        return preferredId;
+      }
+      if (prev && rows.some((r) => r.id === prev)) {
+        return prev;
+      }
+      return rows[0]?.id ?? null;
+    });
+  }, []);
 
   const refreshTranscripts = useCallback(async (preferredId?: string) => {
     try {
       const rows = await getAllTranscripts();
-      setTranscripts(rows);
-      setSelectedTranscriptId((prev) => {
-        if (preferredId && rows.some((r) => r.id === preferredId)) {
-          return preferredId;
-        }
-        if (prev && rows.some((r) => r.id === prev)) {
-          return prev;
-        }
-        return rows[0]?.id ?? null;
-      });
+      applyTranscriptsList(rows, preferredId);
     } catch {
       // Storage unavailable in restricted browsing modes
     }
-  }, []);
+  }, [applyTranscriptsList]);
 
   useEffect(() => {
     document.documentElement.dataset.notesWebsite = 'true';
     refreshTranscripts();
+
+    const mergeIntoMemory = (incomingList: SavedTranscriptRecord[]): SavedTranscriptRecord[] => {
+      const byId = new Map<string, SavedTranscriptRecord>();
+      const idBySession = new Map<string, string>();
+      for (const row of transcriptsRef.current) {
+        byId.set(row.id, row);
+        if (row.sessionId && row.sessionId.trim()) {
+          idBySession.set(row.sessionId.trim(), row.id);
+        }
+      }
+      for (const inc of incomingList) {
+        const sid = inc.sessionId && inc.sessionId.trim() ? inc.sessionId.trim() : '';
+        const existing =
+          byId.get(inc.id) || (sid && idBySession.get(sid) ? byId.get(idBySession.get(sid)!) : undefined);
+        const merged = mergeTranscriptRecord(existing, inc);
+        byId.set(merged.id, merged);
+        if (merged.sessionId && merged.sessionId.trim()) {
+          idBySession.set(merged.sessionId.trim(), merged.id);
+        }
+      }
+      return Array.from(byId.values()).sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime(),
+      );
+    };
 
     const handleBridgeMessage = async (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
@@ -108,10 +145,15 @@ export default function App() {
           typeof data.id === 'string' && incomingRecords.some((r) => r.id === data.id)
             ? data.id
             : incomingRecords[0].id;
-        await saveManyTranscripts(incomingRecords);
-        await refreshTranscripts(syncedId);
+
+        // Immediately update in-memory state so list & reader header re-render with the new title at once
+        applyTranscriptsList(mergeIntoMemory(incomingRecords), syncedId);
         setSyncedNotice(true);
         setActivePage('transcripts');
+
+        // Persist merged records to localStorage + IndexedDB together and re-sync state from canonical result
+        const savedAll = await saveManyTranscripts(incomingRecords, { emitEvent: false });
+        applyTranscriptsList(savedAll, syncedId);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else if (data.type === 'OPEN_TRANSCRIPTS_TAB') {
         await refreshTranscripts();
@@ -126,8 +168,50 @@ export default function App() {
       }
     };
 
+    const handleCustomSyncEvent = (event: Event) => {
+      const custom = event as CustomEvent<{
+        id?: string;
+        records?: SavedTranscriptRecord[];
+        source?: string;
+      }>;
+      const detail = custom.detail;
+      if (!detail) {
+        refreshTranscripts();
+        return;
+      }
+      if (detail.source === 'db' && Array.isArray(detail.records)) {
+        applyTranscriptsList(detail.records, detail.id);
+        return;
+      }
+      if (Array.isArray(detail.records) && detail.records.length > 0) {
+        applyTranscriptsList(mergeIntoMemory(detail.records), detail.id);
+      }
+      refreshTranscripts(detail.id);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshTranscripts();
+      }
+    };
+
+    let broadcastChannel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        broadcastChannel = new BroadcastChannel(TRANSCRIPTS_BROADCAST_CHANNEL);
+        broadcastChannel.onmessage = (ev) => {
+          const id = ev?.data && typeof ev.data.id === 'string' ? ev.data.id : undefined;
+          refreshTranscripts(id);
+        };
+      }
+    } catch {
+      broadcastChannel = null;
+    }
+
     window.addEventListener('message', handleBridgeMessage);
     window.addEventListener('storage', handleStorageChange);
+    window.addEventListener(TRANSCRIPTS_UPDATED_EVENT, handleCustomSyncEvent);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.postMessage(
       { source: 'NOTES_WEBSITE', type: 'WEBSITE_READY' },
       window.location.origin,
@@ -136,8 +220,17 @@ export default function App() {
     return () => {
       window.removeEventListener('message', handleBridgeMessage);
       window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener(TRANSCRIPTS_UPDATED_EVENT, handleCustomSyncEvent);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (broadcastChannel) {
+        try {
+          broadcastChannel.close();
+        } catch {
+          // Ignore close error
+        }
+      }
     };
-  }, [refreshTranscripts]);
+  }, [applyTranscriptsList, refreshTranscripts]);
 
   function handleNavigatePage(page: PageView) {
     setActivePage(page);

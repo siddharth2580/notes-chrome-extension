@@ -68,14 +68,17 @@ export interface SavedTranscriptRecord {
   errorKind?: string;
 }
 
-export interface SaveTranscriptOptions {
-  isUserTitleEdit?: boolean;
-}
-
 const DB_NAME = 'NotesTranscriptsDB';
 const DB_VERSION = 1;
 const STORE_NAME = 'transcripts';
 export const LOCAL_STORAGE_KEY = 'notes_saved_transcripts_v1';
+export const TRANSCRIPTS_UPDATED_EVENT = 'notes:transcripts-updated';
+export const TRANSCRIPTS_BROADCAST_CHANNEL = 'notes_transcripts_sync';
+
+export interface SaveTranscriptOptions {
+  isUserTitleEdit?: boolean;
+  emitEvent?: boolean;
+}
 
 const VALID_GAP_TYPES = new Set<RecordingGap['type']>([
   'paused',
@@ -210,26 +213,29 @@ function normalizeRecord(raw: unknown): SavedTranscriptRecord | null {
       ? item.sessionId.trim()
       : undefined;
 
-  const rawOrigCandidate =
-    typeof item.originalTitle === 'string' && item.originalTitle.trim()
-      ? item.originalTitle.trim()
-      : typeof item.title === 'string' && item.title.trim()
-        ? item.title.trim()
-        : typeof item.tabTitle === 'string' && item.tabTitle.trim()
-          ? item.tabTitle.trim()
-          : '';
-  const originalTitle =
-    rawOrigCandidate && !isGenericDisplayTitle(rawOrigCandidate, sourceHost)
-      ? rawOrigCandidate
-      : undefined;
+  const pickRealTitle = (candidates: unknown[]): string => {
+    for (const c of candidates) {
+      if (typeof c === 'string') {
+        const trimmed = c.trim();
+        if (trimmed && !isGenericDisplayTitle(trimmed, sourceHost)) {
+          return trimmed;
+        }
+      }
+    }
+    return '';
+  };
 
-  const rawBaseTitle =
-    typeof item.title === 'string' && item.title.trim()
-      ? item.title.trim()
-      : rawOrigCandidate;
-  const baseTitle = !isGenericDisplayTitle(rawBaseTitle, sourceHost)
-    ? rawBaseTitle
-    : originalTitle || '';
+  const firstRealTitle = pickRealTitle([
+    item.originalTitle,
+    item.title,
+    item.tabTitle,
+  ]);
+  const originalTitle = firstRealTitle || undefined;
+  const rawTitleStr = typeof item.title === 'string' ? item.title.trim() : '';
+  const baseTitle =
+    rawTitleStr && !isGenericDisplayTitle(rawTitleStr, sourceHost)
+      ? rawTitleStr
+      : firstRealTitle || '';
 
   const customTitle =
     typeof item.customTitle === 'string' && item.customTitle.trim()
@@ -370,6 +376,65 @@ async function readIndexedDbRecords(): Promise<SavedTranscriptRecord[]> {
   }
 }
 
+function reconcileStoredRecords(
+  localRow: SavedTranscriptRecord | undefined,
+  idbRow: SavedTranscriptRecord,
+): SavedTranscriptRecord {
+  if (!localRow) return idbRow;
+  const sourceUrl = idbRow.sourceUrl || localRow.sourceUrl;
+  const sourceHost =
+    idbRow.sourceHost || localRow.sourceHost || deriveHostFromUrl(sourceUrl);
+  const pickReal = (candidates: Array<string | undefined>): string | undefined => {
+    for (const c of candidates) {
+      if (c && c.trim() && !isGenericDisplayTitle(c, sourceHost)) {
+        return c.trim();
+      }
+    }
+    return undefined;
+  };
+  const realOrig = pickReal([idbRow.originalTitle, localRow.originalTitle]);
+  const realTitle = pickReal([idbRow.title, localRow.title, realOrig]);
+  const realTabTitle = pickReal([idbRow.tabTitle, localRow.tabTitle]) || idbRow.tabTitle || '';
+  return {
+    ...idbRow,
+    sessionId: idbRow.sessionId || localRow.sessionId,
+    sourceUrl,
+    sourceHost,
+    originalTitle: realOrig,
+    title: realTitle || '',
+    tabTitle: realTabTitle,
+  };
+}
+
+function notifyTranscriptsUpdated(
+  preferredId: string | undefined,
+  allRecords: SavedTranscriptRecord[],
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent(TRANSCRIPTS_UPDATED_EVENT, {
+        detail: {
+          id: preferredId,
+          records: allRecords,
+          source: 'db',
+        },
+      }),
+    );
+  } catch {
+    // CustomEvent unavailable
+  }
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(TRANSCRIPTS_BROADCAST_CHANNEL);
+      ch.postMessage({ type: 'TRANSCRIPTS_UPDATED', id: preferredId });
+      ch.close();
+    }
+  } catch {
+    // BroadcastChannel unavailable
+  }
+}
+
 export async function getAllTranscripts(): Promise<SavedTranscriptRecord[]> {
   const [localRows, idbRows] = await Promise.all([
     Promise.resolve(readLocalStorageRecords()),
@@ -381,7 +446,8 @@ export async function getAllTranscripts(): Promise<SavedTranscriptRecord[]> {
     byId.set(row.id, row);
   }
   for (const row of idbRows) {
-    byId.set(row.id, row);
+    const existingLocal = byId.get(row.id);
+    byId.set(row.id, reconcileStoredRecords(existingLocal, row));
   }
 
   return sortNewestFirst(Array.from(byId.values()));
@@ -470,20 +536,20 @@ export function mergeTranscriptRecord(
 export async function saveTranscript(
   record: SavedTranscriptRecord,
   options?: SaveTranscriptOptions,
-): Promise<void> {
+): Promise<SavedTranscriptRecord[]> {
   const clean = normalizeRecord(record);
-  if (!clean) return;
-  await saveManyTranscripts([clean], options);
+  if (!clean) return getAllTranscripts();
+  return saveManyTranscripts([clean], options);
 }
 
 export async function saveManyTranscripts(
   records: unknown[],
   options?: SaveTranscriptOptions,
-): Promise<void> {
+): Promise<SavedTranscriptRecord[]> {
   const normalized = records
     .map(normalizeRecord)
     .filter((r): r is SavedTranscriptRecord => r !== null);
-  if (!normalized.length) return;
+  if (!normalized.length) return getAllTranscripts();
 
   const existingAll = await getAllTranscripts();
   const byId = new Map<string, SavedTranscriptRecord>();
@@ -515,8 +581,9 @@ export async function saveManyTranscripts(
     dedupedBatchMap.set(rec.id, rec);
   }
   const dedupedBatch = Array.from(dedupedBatchMap.values());
+  const allSorted = sortNewestFirst(Array.from(byId.values()));
 
-  writeLocalStorageRecords(Array.from(byId.values()));
+  writeLocalStorageRecords(allSorted);
 
   try {
     const db = await openDb();
@@ -538,6 +605,12 @@ export async function saveManyTranscripts(
   } catch {
     // localStorage copy still persisted
   }
+
+  if (options?.emitEvent !== false) {
+    notifyTranscriptsUpdated(dedupedBatch[0]?.id, allSorted);
+  }
+
+  return allSorted;
 }
 
 export function deriveHostFromUrl(rawUrl?: string): string | undefined {
