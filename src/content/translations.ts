@@ -218,7 +218,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
       downloadingButton: 'Preparing Notes-Extension.zip...',
       downloadedButton: 'Downloaded Notes-Extension.zip',
       metaLine:
-        'Chrome Extension · Uses your own Gemini API key · No automatic downloads',
+        'Chrome Extension · Uses your own Gemini API key · No automatic downloads · Recommended: 1.5x. You can use up to 2x for clear speakers; use 1x to 1.25x for fast speech, code or technical terms.',
       mobileExtensionNotice:
         'Notes works on Chrome for desktop (Windows, Mac, Linux). Chrome on phones and tablets does not support extensions. You can still read and copy saved transcripts here.',
     },
@@ -427,7 +427,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
     },
     pages: {
       backToHome: 'Back to Home',
-      lastUpdated: 'Last updated · December 2026',
+      lastUpdated: 'Last updated · January 2027',
       about: {
         title: 'About Notes',
         subtitle:
@@ -568,7 +568,12 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           {
             question: 'Why is 1.5x speed recommended?',
             answer:
-              '1.5x saves time and works well for clear speech. For fast speakers, heavy technical terms or code, use 1x or 1.25x for the best accuracy. 2x saves more time but may reduce accuracy for names, numbers and technical terms. Test a few minutes first.',
+              'Recommended: 1.5x. You can use up to 2x for clear speakers; use 1x to 1.25x for fast speech, code or technical terms.',
+          },
+          {
+            question: 'Can I use 2x speed?',
+            answer:
+              'Yes. 2x saves more time but may reduce accuracy for names, numbers and technical terms. Test a few minutes first.',
           },
           {
             question: 'Do the timestamps match my video?',
@@ -658,12 +663,12 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           {
             question: 'Can I rename a transcript?',
             answer:
-              'Yes. Click the pencil icon next to the title in Saved Transcripts. You can reset to the original class title anytime.',
+              'Yes. Click the pencil icon next to the title in Saved Transcripts. You can reset to the original title anytime.',
           },
           {
             question: 'Where does the class title come from?',
             answer:
-              "Notes reads the video or lesson title from the page when you start recording. If it cannot find one, it shows 'Untitled class'.",
+              'Notes reads the video or lesson title from the page when you start recording. If it cannot find one, you can type your own name.',
           },
         ],
       },
@@ -688,7 +693,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
       downloadingButton: 'Notes-Extension.zip tayyar ho raha hai...',
       downloadedButton: 'Notes-Extension.zip download ho gaya',
       metaLine:
-        'Chrome Extension · Apni khud ki Gemini API key use karta hai · Koi automatic downloads nahi',
+        'Chrome Extension · Apni khud ki Gemini API key use karta hai · Koi automatic downloads nahi · Recommended: 1.5x. Clear speakers ke liye 2x tak use kar sakte hain; fast speech, code ya technical terms ke liye 1x se 1.25x use karein.',
       mobileExtensionNotice:
         'Notes desktop Chrome (Windows, Mac, Linux) par kaam karta hai. Phone aur tablet ke Chrome mein extensions support nahi hote. Aap yahan apne saved transcripts padh aur copy kar sakte hain.',
     },
@@ -899,7 +904,7 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
     },
     pages: {
       backToHome: 'Back to Home',
-      lastUpdated: 'Last updated · December 2026',
+      lastUpdated: 'Last updated · January 2027',
       about: {
         title: 'Notes Ke Baare Mein',
         subtitle:
@@ -1040,7 +1045,12 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           {
             question: '1.5x speed kyun recommended hai?',
             answer:
-              '1.5x time bachata hai aur clear speech ke liye achha kaam karta hai. Fast speakers, zyada technical terms ya code ke liye best accuracy ke liye 1x ya 1.25x use karein. 2x zyada time bachata hai lekin names, numbers aur technical terms ki accuracy kam ho sakti hai. Pehle kuch minute test kar lein.',
+              'Recommended: 1.5x. Clear speakers ke liye 2x tak use kar sakte hain; fast speech, code ya technical terms ke liye 1x se 1.25x use karein.',
+          },
+          {
+            question: 'Kya main 2x speed use kar sakta hoon?',
+            answer:
+              'Haan. 2x zyada time bachata hai lekin names, numbers aur technical terms ki accuracy kam ho sakti hai. Pehle kuch minute test kar lein.',
           },
           {
             question: 'Kya timestamps mere video se match karte hain?',
@@ -1130,12 +1140,12 @@ export const TRANSLATIONS: Record<Language, TranslationContent> = {
           {
             question: 'Kya main transcript rename kar sakta hoon?',
             answer:
-              'Haan. Saved Transcripts mein title ke paas pencil icon par click karein. Aap kabhi bhi original class title par reset kar sakte hain.',
+              'Haan. Saved Transcripts mein title ke paas pencil icon par click karein. Aap kabhi bhi original title par reset kar sakte hain.',
           },
           {
             question: 'Class title kahan se aata hai?',
             answer:
-              "Jab aap recording shuru karte hain, Notes page se video ya lesson ka title padhta hai. Agar koi title nahi milta, to yeh 'Untitled class' dikhata hai.",
+              'Jab aap recording shuru karte hain, Notes page se video ya lesson ka title padhta hai. Agar koi title nahi milta, to aap apna naam type kar sakte hain.',
           },
         ],
       },
